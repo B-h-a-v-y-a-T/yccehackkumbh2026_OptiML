@@ -28,6 +28,52 @@ DEFAULT_CLEAN_DIR = PACKAGE_DIR / "data" / "clean"
 DEFAULT_NOISE_WAV = PACKAGE_DIR / "data" / "noise" / "classroom_noise_16k.wav"
 DEFAULT_NOISY_DIR = PACKAGE_DIR / "data" / "noisy_10db"
 
+MAX_ALLOWED_GATE_SNR_DB = 10.0
+SNR_PRESETS: dict[str, float] = {
+    "classroom": 10.0,
+    "hall": 5.0,
+    "auditorium": 0.0,
+}
+
+
+def validate_gate_snr_db(snr_db: float) -> float:
+    """Enforce that the mandatory ED-02 gate SNR is never weakened above 10.0 dB."""
+    val = float(snr_db)
+    if val > MAX_ALLOWED_GATE_SNR_DB:
+        raise ValueError(
+            f"Mandatory ED-02 gate SNR cannot exceed {MAX_ALLOWED_GATE_SNR_DB:.1f} dB "
+            f"(got {val:.1f} dB; lower dB is harsher)."
+        )
+    return val
+
+
+def noisy_dir_for_snr(snr_db: float) -> Path:
+    """Return the tier output directory `fallback_eval/data/noisy_<int>db/`."""
+    return PACKAGE_DIR / "data" / f"noisy_{int(round(snr_db))}db"
+
+
+def parse_snr_levels(spec: str | Sequence[str | float]) -> list[float]:
+    """Parse comma-separated SNR numbers or preset names (classroom, hall, auditorium)."""
+    raw_items = (
+        [part.strip() for part in spec.split(",") if part.strip()]
+        if isinstance(spec, str)
+        else list(spec)
+    )
+    if not raw_items:
+        return [10.0]
+    levels: list[float] = []
+    seen: set[float] = set()
+    for item in raw_items:
+        if isinstance(item, (int, float)):
+            val = float(item)
+        else:
+            key = str(item).strip().lower()
+            val = SNR_PRESETS[key] if key in SNR_PRESETS else float(key)
+        if val not in seen:
+            seen.add(val)
+            levels.append(val)
+    return levels
+
 
 @dataclass(frozen=True, slots=True)
 class MixResult:
@@ -321,12 +367,13 @@ def batch_mix_benchmark(
     *,
     clean_dir: str | Path = DEFAULT_CLEAN_DIR,
     noise_wav: str | Path = DEFAULT_NOISE_WAV,
-    noisy_dir: str | Path = DEFAULT_NOISY_DIR,
+    noisy_dir: str | Path | None = None,
     snr_db: float = 10.0,
 ) -> list[MixResult]:
     """Mix all existing clean benchmark WAVs with classroom noise at `snr_db`."""
     clean_root = Path(clean_dir)
-    noisy_root = Path(noisy_dir)
+    noisy_root = Path(noisy_dir) if noisy_dir is not None else noisy_dir_for_snr(snr_db)
+    snr_tag = f"_{int(round(snr_db))}db.wav"
     results: list[MixResult] = []
     for utt in get_utterances():
         clean_file = clean_root / Path(utt.clean_wav_path).name
@@ -335,11 +382,59 @@ def batch_mix_benchmark(
                 f"Missing clean WAV {clean_file}. Record clips or run with "
                 "--generate-synthetic-test-audio."
             )
-        noisy_file = noisy_root / Path(utt.noisy_wav_path).name
+        stem = Path(utt.clean_wav_path).stem
+        noisy_file = noisy_root / f"{stem}{snr_tag}"
         results.append(
             mix_wav_at_snr(clean_file, noise_wav, noisy_file, snr_db=snr_db)
         )
     return results
+
+
+def generate_synthetic_snr_levels(
+    snr_levels: Sequence[float] = (10.0, 5.0, 0.0),
+    *,
+    clean_dir: str | Path = DEFAULT_CLEAN_DIR,
+    noise_wav: str | Path = DEFAULT_NOISE_WAV,
+) -> dict[float, list[MixResult]]:
+    """Generate synthetic clean + noise WAVs once, then mix across multiple SNR tiers."""
+    clean_root = Path(clean_dir)
+    noise_path = Path(noise_wav)
+    noise_samples = _generate_synthetic_classroom_noise()
+    write_wav_pcm16_mono(noise_path, noise_samples, sample_rate=SAMPLE_RATE_HZ)
+
+    for idx, utt in enumerate(get_utterances(), start=1):
+        duration = 2.6 + (idx % 4) * 0.25
+        clean_samples = _generate_synthetic_speech_samples(duration, seed=100 + idx)
+        clean_file = clean_root / Path(utt.clean_wav_path).name
+        write_wav_pcm16_mono(clean_file, clean_samples, sample_rate=SAMPLE_RATE_HZ)
+
+    all_results: dict[float, list[MixResult]] = {}
+    for snr_db in snr_levels:
+        all_results[float(snr_db)] = batch_mix_benchmark(
+            clean_dir=clean_root,
+            noise_wav=noise_path,
+            noisy_dir=noisy_dir_for_snr(snr_db),
+            snr_db=float(snr_db),
+        )
+    return all_results
+
+
+def batch_mix_snr_levels(
+    snr_levels: Sequence[float] = (10.0, 5.0, 0.0),
+    *,
+    clean_dir: str | Path = DEFAULT_CLEAN_DIR,
+    noise_wav: str | Path = DEFAULT_NOISE_WAV,
+) -> dict[float, list[MixResult]]:
+    """Mix existing clean WAVs across multiple SNR tiers into `noisy_<snr>db/`."""
+    return {
+        float(snr_db): batch_mix_benchmark(
+            clean_dir=clean_dir,
+            noise_wav=noise_wav,
+            noisy_dir=noisy_dir_for_snr(snr_db),
+            snr_db=float(snr_db),
+        )
+        for snr_db in snr_levels
+    }
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -361,14 +456,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Target SNR in dB using active speech RMS (default: 10.0).",
     )
     parser.add_argument(
+        "--snr-levels",
+        type=str,
+        default=None,
+        help="Comma-separated SNR tiers or presets (e.g. '10,5,0' or 'classroom,hall,auditorium').",
+    )
+    parser.add_argument(
         "--batch",
         action="store_true",
-        help="Mix all 20 benchmark clean WAVs into fallback_eval/data/noisy_10db/.",
+        help="Mix all 20 benchmark clean WAVs into fallback_eval/data/noisy_<snr>db/.",
     )
     parser.add_argument(
         "--generate-synthetic-test-audio",
         action="store_true",
-        help="Generate synthetic speech + classroom noise WAVs and mix at 10 dB SNR.",
+        help="Generate synthetic speech + classroom noise WAVs and mix at target SNR(s).",
     )
     return parser
 
@@ -376,6 +477,16 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.generate_synthetic_test_audio:
+        if args.snr_levels:
+            levels = parse_snr_levels(args.snr_levels)
+            tiered = generate_synthetic_snr_levels(levels, noise_wav=args.noise)
+            for snr_db, results in tiered.items():
+                avg_snr = sum(r.measured_snr_db for r in results) / len(results)
+                print(
+                    f"Generated {len(results)} synthetic {snr_db:.1f} dB WAVs "
+                    f"(mean measured SNR: {avg_snr:.2f} dB) in {noisy_dir_for_snr(snr_db)}"
+                )
+            return 0
         results = generate_synthetic_test_audio(
             noise_wav=args.noise, snr_db=args.snr_db
         )
@@ -387,6 +498,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.batch:
+        if args.snr_levels:
+            levels = parse_snr_levels(args.snr_levels)
+            tiered = batch_mix_snr_levels(levels, noise_wav=args.noise)
+            for snr_db, results in tiered.items():
+                avg_snr = sum(r.measured_snr_db for r in results) / len(results)
+                print(
+                    f"Mixed {len(results)} benchmark WAVs at {snr_db:.1f} dB SNR "
+                    f"(mean measured SNR: {avg_snr:.2f} dB) in {noisy_dir_for_snr(snr_db)}"
+                )
+            return 0
         results = batch_mix_benchmark(noise_wav=args.noise, snr_db=args.snr_db)
         avg_snr = sum(r.measured_snr_db for r in results) / len(results)
         print(

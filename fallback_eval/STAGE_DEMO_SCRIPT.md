@@ -1,6 +1,8 @@
 # HackKumbh 2026 (ED-02) — 3-Minute Noisy-Auditorium Stage Demo Script
 
 > **Pre-Flight (T-2 min):** Verify microphone gain, confirm `Cloud` badge is green on HUD, confirm `Active Keyterms` ribbon is visible, and have the 1-switch `Offline` toggle ready in case venue Wi-Fi drops.
+>
+> **Loud Auditorium Quick-Fix:** If hall/crowd noise spikes above `-22 dBFS`, call `recommend_vad_params(ambient_dbfs)` (`confidence=0.85`, `min_volume=0.80`, `min_words=3`) or switch `OfflineTutorPipeline(noise_profile="auditorium_0db")` to suppress crowd false triggers while keeping barge-in `< 300 ms`.
 
 ---
 

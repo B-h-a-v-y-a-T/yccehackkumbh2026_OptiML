@@ -14,6 +14,8 @@ from fallback_eval.offline_fallback import (
     OfflineModeSwitch,
     OfflineTutorPipeline,
     create_offline_stack,
+    estimate_ambient_noise_dbfs,
+    recommend_vad_params,
     rescue_stem_terms,
     run_with_cloud_fallback,
 )
@@ -162,3 +164,42 @@ def test_create_offline_stack_lazy_import_and_settings(monkeypatch: pytest.Monke
     assert llm_kwargs["settings"].kwargs["system_instruction"] == "Be brief."  # type: ignore[index]
     tts_kwargs = recorded["PiperTTSService"]
     assert tts_kwargs["download_dir"] == Path("fallback_eval/.cache/piper")  # type: ignore[index]
+
+
+def test_adaptive_noise_floor_and_recommend_vad_params(tmp_path: Path) -> None:
+    import math
+    import random
+
+    rng = random.Random(42)
+    # Build pure ambient classroom babble at low (10 dB-like) and high (0 dB-like) levels.
+    quiet_noise = [400.0 * math.sin(2.0 * math.pi * 120.0 * (i / 16000.0)) + rng.uniform(-120.0, 120.0) for i in range(6400)]
+    loud_noise = [3200.0 * math.sin(2.0 * math.pi * 120.0 * (i / 16000.0)) + rng.uniform(-800.0, 800.0) for i in range(6400)]
+
+    quiet_dbfs = estimate_ambient_noise_dbfs(quiet_noise)
+    loud_dbfs = estimate_ambient_noise_dbfs(loud_noise)
+    assert loud_dbfs > quiet_dbfs
+
+    pipeline = OfflineTutorPipeline(telemetry_path=tmp_path / "vad.jsonl", noise_profile="auto")
+    quiet_analysis = pipeline.analyze_speech_activity(quiet_noise)
+    loud_analysis = pipeline.analyze_speech_activity(loud_noise)
+
+    # Adaptive threshold rises in noisier environments and suppresses false triggers.
+    assert loud_analysis["effective_threshold_rms"] > quiet_analysis["effective_threshold_rms"]
+    assert quiet_analysis["speech_detected"] is False
+    assert loud_analysis["speech_detected"] is False
+
+    # Actual speech burst above the loud noise floor still triggers cleanly.
+    speech_over_loud = list(loud_noise)
+    for i in range(1600, 5200):
+        speech_over_loud[i] += 11000.0 * math.sin(2.0 * math.pi * 210.0 * (i / 16000.0))
+    speech_analysis = pipeline.analyze_speech_activity(speech_over_loud)
+    assert speech_analysis["speech_detected"] is True
+
+    std_vad = recommend_vad_params(-40.0)
+    hall_vad = recommend_vad_params(-28.0)
+    aud_vad = recommend_vad_params(-18.0)
+    assert std_vad["profile"] == "standard_10db"
+    assert hall_vad["profile"] == "noisy_hall_5db"
+    assert aud_vad["profile"] == "auditorium_0db"
+    assert aud_vad["confidence"] > hall_vad["confidence"] > std_vad["confidence"]
+    assert aud_vad["min_words"] >= hall_vad["min_words"] >= std_vad["min_words"]

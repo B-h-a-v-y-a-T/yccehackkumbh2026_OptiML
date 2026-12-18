@@ -48,6 +48,11 @@ await log_turn_async(
 # because WhisperSTTService is a segmented STT service that relies on VAD boundaries.
 offline_services = create_offline_stack(keyterms=all_25_terms)
 # offline_services["stt"], offline_services["llm"], offline_services["tts"]
+
+# 3) Loud Auditorium Quick-Fix (1-line VAD tuning from ambient noise dBFS):
+from fallback_eval import OfflineTutorPipeline, recommend_vad_params
+vad_tuning = recommend_vad_params(ambient_noise_dbfs=-18.0)  # -> {"profile": "auditorium_0db", "confidence": 0.85, "min_volume": 0.80, "min_words": 3, ...}
+offline_loud = OfflineTutorPipeline(noise_profile="auditorium_0db")
 ```
 
 ### Person 3 (React Frontend & Telemetry HUD) — Read Live Metrics
@@ -63,14 +68,15 @@ snapshot = to_hud_snapshot()
 ## CLI Quick Commands
 
 ```bash
-# 1. Generate synthetic 16 kHz clean + classroom noise WAVs & mix at 10 dB SNR
+# 1. Generate synthetic 16 kHz clean + classroom noise WAVs & mix at 10 dB (or multi-tier 10/5/0 dB)
 python3 -m fallback_eval.audio_mixer --generate-synthetic-test-audio
+python3 -m fallback_eval.audio_mixer --generate-synthetic-test-audio --snr-levels 10,5,0
 
 # 2. Mix real 16 kHz mono WAV recordings in fallback_eval/data/clean/
 python3 -m fallback_eval.audio_mixer --batch --noise fallback_eval/data/noise/classroom_noise_16k.wav --snr-db 10.0
 
-# 3. Run dry-run evaluation & generate [DRY-RUN] EVAL_REPORT.md
-python3 -m fallback_eval.evaluator --simulate
+# 3. Run dry-run evaluation & generate [DRY-RUN] EVAL_REPORT.md (with optional harsh-noise stress curve)
+python3 -m fallback_eval.evaluator --simulate --stress-snrs 5,0
 
 # 4. Run real evaluation on 20 noisy WAVs with Faster-Whisper + real telemetry JSONL
 python3 -m fallback_eval.evaluator \

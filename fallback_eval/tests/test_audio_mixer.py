@@ -5,13 +5,19 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import pytest
+
 from fallback_eval.audio_mixer import (
     SAMPLE_RATE_HZ,
+    batch_mix_snr_levels,
     compute_active_speech_rms,
     generate_synthetic_test_audio,
     mix_samples_at_snr,
     mix_wav_at_snr,
+    noisy_dir_for_snr,
+    parse_snr_levels,
     read_wav_pcm16_mono,
+    validate_gate_snr_db,
     write_wav_pcm16_mono,
 )
 
@@ -68,3 +74,34 @@ def test_mix_wav_roundtrip_and_synthetic_batch(tmp_path: Path) -> None:
     )
     assert single_out.exists()
     assert abs(single_res.measured_snr_db - 10.0) < 0.1
+
+
+def test_multi_tier_snr_accuracy_and_gate_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Gate SNR cannot be weakened above 10.0 dB.
+    assert validate_gate_snr_db(10.0) == 10.0
+    assert validate_gate_snr_db(5.0) == 5.0
+    with pytest.raises(ValueError, match="10.0 dB"):
+        validate_gate_snr_db(15.0)
+
+    assert parse_snr_levels("classroom,hall,auditorium") == [10.0, 5.0, 0.0]
+
+    clean_dir = tmp_path / "clean"
+    noise_wav = tmp_path / "noise.wav"
+    generate_synthetic_test_audio(
+        clean_dir=clean_dir,
+        noise_wav=noise_wav,
+        noisy_dir=tmp_path / "noisy_10db",
+        snr_db=10.0,
+    )
+
+    monkeypatch.setattr(
+        "fallback_eval.audio_mixer.noisy_dir_for_snr",
+        lambda snr: tmp_path / f"noisy_{int(round(snr))}db",
+    )
+    tiered = batch_mix_snr_levels((10.0, 5.0, 0.0), clean_dir=clean_dir, noise_wav=noise_wav)
+    for target_snr in (10.0, 5.0, 0.0):
+        results = tiered[target_snr]
+        assert len(results) == 20
+        for res in results:
+            assert abs(res.measured_snr_db - target_snr) <= 0.5
+            assert Path(res.output_path).exists()

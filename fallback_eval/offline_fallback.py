@@ -15,11 +15,70 @@ import time
 import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
-from fallback_eval.audio_mixer import SAMPLE_RATE_HZ, read_wav_pcm16_mono
+from fallback_eval.audio_mixer import PCM16_MAX, SAMPLE_RATE_HZ, read_wav_pcm16_mono
 from fallback_eval.benchmark import get_all_keyterms, get_keyterm_packs
 from fallback_eval.telemetry_logger import DEFAULT_TELEMETRY_PATH, TelemetryLogger
+
+NOISE_PROFILES: dict[str, dict[str, float]] = {
+    "standard_10db": {"min_rms": 250.0, "margin_db": 5.0},
+    "noisy_hall_5db": {"min_rms": 600.0, "margin_db": 5.5},
+    "auditorium_0db": {"min_rms": 1100.0, "margin_db": 6.0},
+}
+
+
+def estimate_ambient_noise_dbfs(
+    samples: Sequence[float],
+    *,
+    frame_size: int = 320,
+    percentile_pct: float = 20.0,
+) -> float:
+    """Estimate rolling ambient noise floor in dBFS from lower-energy frames."""
+    if not samples:
+        return -96.0
+    frame_rms = sorted(
+        math.sqrt(sum(s * s for s in samples[i : i + frame_size]) / len(samples[i : i + frame_size]))
+        for i in range(0, len(samples), frame_size)
+        if samples[i : i + frame_size]
+    )
+    if not frame_rms:
+        return -96.0
+    idx = min(len(frame_rms) - 1, max(0, int((percentile_pct / 100.0) * (len(frame_rms) - 1))))
+    ambient_rms = max(frame_rms[idx], 1e-3)
+    dbfs = 20.0 * math.log10(ambient_rms / PCM16_MAX)
+    return round(max(-96.0, min(0.0, dbfs)), 2)
+
+
+def recommend_vad_params(ambient_noise_dbfs: float) -> dict[str, Any]:
+    """Return recommended Silero/WebRTC VAD tuning values for a given ambient dBFS."""
+    dbfs = float(ambient_noise_dbfs)
+    if dbfs <= -34.0:
+        return {
+            "profile": "standard_10db",
+            "ambient_noise_dbfs": round(dbfs, 2),
+            "confidence": 0.55,
+            "min_volume": 0.45,
+            "min_words": 1,
+            "stop_secs": 0.30,
+        }
+    if dbfs <= -22.0:
+        return {
+            "profile": "noisy_hall_5db",
+            "ambient_noise_dbfs": round(dbfs, 2),
+            "confidence": 0.72,
+            "min_volume": 0.65,
+            "min_words": 2,
+            "stop_secs": 0.35,
+        }
+    return {
+        "profile": "auditorium_0db",
+        "ambient_noise_dbfs": round(dbfs, 2),
+        "confidence": 0.85,
+        "min_volume": 0.80,
+        "min_words": 3,
+        "stop_secs": 0.40,
+    }
 
 # Common phonetic / ASR misrecognitions under 10 dB classroom noise -> canonical STEM term.
 STEM_PHONETIC_ALIASES: dict[str, str] = {
@@ -280,10 +339,15 @@ class OfflineTutorPipeline:
         telemetry_path: str | Path = DEFAULT_TELEMETRY_PATH,
         use_system_tts: bool = False,
         stt_backend: Callable[[str | Path, str | None], str] | None = None,
+        noise_profile: str = "auto",
     ) -> None:
+        if noise_profile != "auto" and noise_profile not in NOISE_PROFILES:
+            valid = ", ".join(["auto", *sorted(NOISE_PROFILES)])
+            raise ValueError(f"Unknown noise_profile {noise_profile!r}. Expected: {valid}")
         self.switch = OfflineModeSwitch(initial_offline=True)
         self.logger = TelemetryLogger(telemetry_path)
         self.use_system_tts = use_system_tts
+        self.noise_profile = noise_profile
         self._custom_stt_backend = stt_backend
         self._faster_whisper_model: Any = None
         self._barge_in_event = threading.Event()
@@ -293,37 +357,79 @@ class OfflineTutorPipeline:
         self._last_barge_in_ms: float | None = None
         self._state_lock = threading.Lock()
 
+    def analyze_speech_activity(
+        self,
+        samples: Sequence[float],
+        *,
+        sample_rate: int = SAMPLE_RATE_HZ,
+        speech_rms_threshold: float = 250.0,
+        noise_profile: str | None = None,
+    ) -> dict[str, Any]:
+        """Adaptive speech-activity check using rolling ambient noise-floor dBFS."""
+        if not samples:
+            return {
+                "speech_detected": False,
+                "active_frame_ratio": 0.0,
+                "ambient_dbfs": -96.0,
+                "effective_threshold_rms": speech_rms_threshold,
+                "peak_rms": 0.0,
+                "profile_used": "standard_10db",
+            }
+
+        frame_size = max(1, int(0.02 * sample_rate))
+        frame_rms_list = [
+            math.sqrt(sum(s * s for s in samples[i : i + frame_size]) / len(samples[i : i + frame_size]))
+            for i in range(0, len(samples), frame_size)
+            if samples[i : i + frame_size]
+        ]
+        ambient_dbfs = estimate_ambient_noise_dbfs(samples, frame_size=frame_size)
+        ambient_rms = PCM16_MAX * (10.0 ** (ambient_dbfs / 20.0))
+
+        chosen = noise_profile if noise_profile is not None else self.noise_profile
+        if chosen == "auto":
+            profile_used = str(recommend_vad_params(ambient_dbfs)["profile"])
+        else:
+            if chosen not in NOISE_PROFILES:
+                raise ValueError(f"Unknown noise_profile {chosen!r}")
+            profile_used = chosen
+
+        cfg = NOISE_PROFILES[profile_used]
+        margin_linear = 10.0 ** (cfg["margin_db"] / 20.0)
+        effective_threshold = max(
+            speech_rms_threshold,
+            cfg["min_rms"],
+            ambient_rms * margin_linear,
+        )
+
+        active_frames = sum(1 for r in frame_rms_list if r >= effective_threshold)
+        peak_rms = max(frame_rms_list, default=0.0)
+        active_ms = active_frames * 20
+        speech_detected = active_ms >= 120 and peak_rms >= effective_threshold
+        return {
+            "speech_detected": speech_detected,
+            "active_frame_ratio": round(active_frames / max(1, len(frame_rms_list)), 4),
+            "ambient_dbfs": ambient_dbfs,
+            "effective_threshold_rms": round(effective_threshold, 2),
+            "peak_rms": round(peak_rms, 2),
+            "profile_used": profile_used,
+        }
+
     def _detect_speech_activity(
         self,
         wav_path: str | Path | None,
         speech_rms_threshold: float = 250.0,
     ) -> tuple[bool, float]:
-        """Lightweight energy gate to avoid false triggers on low-level noise."""
+        """Adaptive energy gate to avoid false triggers in loud environments."""
         if wav_path is None:
             return True, 1.0
         path = Path(wav_path)
         if not path.exists():
             return True, 1.0
         samples, sr = read_wav_pcm16_mono(path)
-        if not samples:
-            return False, 0.0
-        frame_size = int(0.02 * sr)
-        active_frames = 0
-        total_frames = 0
-        peak_rms = 0.0
-        for i in range(0, len(samples), frame_size):
-            frame = samples[i : i + frame_size]
-            if not frame:
-                continue
-            total_frames += 1
-            rms = math.sqrt(sum(s * s for s in frame) / len(frame))
-            peak_rms = max(peak_rms, rms)
-            if rms >= speech_rms_threshold:
-                active_frames += 1
-        active_ms = active_frames * 20
-        return (active_ms >= 120 and peak_rms >= speech_rms_threshold), (
-            active_frames / max(1, total_frames)
+        analysis = self.analyze_speech_activity(
+            samples, sample_rate=sr, speech_rms_threshold=speech_rms_threshold
         )
+        return bool(analysis["speech_detected"]), float(analysis["active_frame_ratio"])
 
     def transcribe_offline(
         self,

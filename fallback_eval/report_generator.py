@@ -92,10 +92,29 @@ def render_eval_report(evaluation: dict[str, Any]) -> str:
             f"{row['keyterm_matched']}/{row['expected']} ({row['keyterm_recall_pct']}%) | +{gain} pp |"
         )
 
+    stress_curve = evaluation.get("stress_curve") or []
+    if stress_curve:
+        tier_labels = " / ".join(f"{int(round(t['snr_db']))} dB" for t in stress_curve[1:])
+        lines.extend(
+            [
+                "",
+                f"## 4. Harsh-Noise Stress Curve (10 dB Gate vs. {tier_labels or 'Harsher Tiers'})",
+                "| Noise Tier | Role | Baseline Recall | With Keyterms | False Triggers | Adaptive VAD Profile |",
+                "| :--- | :--- | :---: | :---: | :---: | :--- |",
+            ]
+        )
+        for row in stress_curve:
+            lines.append(
+                f"| `{row['snr_db']:.0f} dB SNR` | {row['role']} | {row['baseline_recall_pct']}% | "
+                f"{row['keyterm_recall_pct']}% | {row['false_trigger_count']} ({row['false_trigger_rate_pct']}%) | "
+                f"`{row['vad_profile']}` ({row['ambient_dbfs']} dBFS) |"
+            )
+
+    sec_num = 5 if stress_curve else 4
     lines.extend(
         [
             "",
-            "## 4. Rescued STEM Word Examples & Offline Readiness",
+            f"## {sec_num}. Rescued STEM Word Examples & Offline Readiness",
             "| ID | Topic / Mix | Target Term | Baseline (No Keyterms) | Rescued (With Keyterms) |",
             "| :--- | :--- | :--- | :--- | :--- |",
         ]

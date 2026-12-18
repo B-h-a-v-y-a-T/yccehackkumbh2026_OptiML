@@ -86,3 +86,32 @@ def test_real_telemetry_log_and_runner_omits_dry_run_banner(tmp_path: Path) -> N
 
     report_md = report_path.read_text(encoding="utf-8")
     assert "[DRY-RUN / SIMULATED DATA — DO NOT SUBMIT]" not in report_md
+
+
+def test_stress_curve_table_and_gate_snr_guard(tmp_path: Path) -> None:
+    telemetry_log = tmp_path / "stress_telemetry.jsonl"
+    report_path = tmp_path / "STRESS_REPORT.md"
+
+    with pytest.raises(ValueError, match="10.0 dB"):
+        run_evaluation(
+            telemetry_log=telemetry_log,
+            report_path=report_path,
+            gate_snr_db=15.0,
+            simulate=True,
+        )
+
+    payload = run_evaluation(
+        telemetry_log=telemetry_log,
+        report_path=report_path,
+        stress_snrs=[5.0, 0.0],
+        simulate=True,
+        ensure_synthetic_audio=False,
+    )
+    assert len(payload["stress_curve"]) == 3
+    assert [row["snr_db"] for row in payload["stress_curve"]] == [10.0, 5.0, 0.0]
+
+    report_md = report_path.read_text(encoding="utf-8")
+    assert "Harsh-Noise Stress Curve (10 dB Gate vs. 5 dB / 0 dB)" in report_md
+    assert "10 dB SNR" in report_md
+    assert "5 dB SNR" in report_md
+    assert "0 dB SNR" in report_md
