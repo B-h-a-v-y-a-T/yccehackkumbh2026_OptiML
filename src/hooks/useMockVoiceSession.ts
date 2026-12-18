@@ -13,6 +13,7 @@
  * `dispatch({ kind: 'server', msg })` from its server-message + bot-event
  * callbacks, and drive `levelRef` from a WebAudio analyser. No UI changes.
  */
+import type { RemediationPayload } from '../types/learning';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { initialSessionState, sessionReducer } from '../lib/sessionReducer';
@@ -46,6 +47,13 @@ export interface LiveVoiceInfo {
   exportNotes: () => void;
   /** Takes effect on the next connection (voice_full `set_mode`). */
   setBackendMode: (mode: 'cloud' | 'offline') => void;
+  /**
+   * Test Mode -> "Explain in simple words": hand the learning_db remediation payload to the
+   * voice tutor (voice_full `apply_remediation`). Returns false while the data channel is not open.
+   */
+  applyRemediation: (payload: RemediationPayload, speakFirst: boolean) => boolean;
+  /** Leave remediation mode (voice_full `clear_remediation`). */
+  clearRemediation: () => void;
 }
 
 export interface VoiceSession {
@@ -83,6 +91,8 @@ export interface VoiceSession {
     /** ui_morph with turn_id 1 after a higher turn: must be ignored. */
     staleTurnTest: () => void;
     noisyRecovery: () => void;
+    /** Triggers OUT_OF_CONTEXT guardrail block without wiping the active whiteboard card. */
+    outOfContextQuestion: () => void;
     reset: () => void;
     playDemo: () => void;
   };
@@ -106,8 +116,15 @@ export function useMockVoiceSession(): VoiceSession {
   const stem = useStemBrainEvents({ onLog: (e) => dispatch({ kind: 'stem_log', ...e }) });
   const { handleStemBrainMessage, onUserStartedSpeaking, markCardPending, reset: resetStem, latestTurnIdRef } = stem;
   const state = useMemo<SessionState>(
-    () => ({ ...core, topic: stem.state.topic, keyterms: stem.state.keyterms, card: stem.state.card, cardVersion: stem.state.cardVersion }),
-    [core, stem.state.topic, stem.state.keyterms, stem.state.card, stem.state.cardVersion],
+    () => ({
+      ...core,
+      topic: stem.state.topic,
+      keyterms: stem.state.keyterms,
+      card: stem.state.card,
+      cardVersion: stem.state.cardVersion,
+      guardrail: stem.state.guardrail,
+    }),
+    [core, stem.state.topic, stem.state.keyterms, stem.state.card, stem.state.cardVersion, stem.state.guardrail],
   );
   const modeIdx = useRef(0);
   const [muted, setMuted] = useState(false);
@@ -209,7 +226,23 @@ export function useMockVoiceSession(): VoiceSession {
       );
 
       const tEnd = t0 + 120 + partials.length * step + 80;
-      at(turn, tEnd, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: final }));
+      at(turn, tEnd, () => {
+        emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: final });
+        const sourceMap: Record<string, string> = {
+          algorithms: 'ExamBench • Dijkstra & Shortest Path',
+          circuits: 'NCERT Class 12 Physics • Ch. 3 Current Electricity',
+          big_o: 'ExamBench CS • Complexity & Sorting',
+        };
+        emit({
+          type: 'guardrail_update',
+          turn_id: turn,
+          decision: 'IN_CONTEXT',
+          score: 0.84,
+          source: sourceMap[script.topic] ?? 'NCERT • STEM Syllabus',
+          latency_ms: 14.2,
+          query: final,
+        });
+      });
 
       const ttfa = jitter(script.ttfaMs, 35);
       const tBot = tEnd + ttfa;
@@ -338,6 +371,35 @@ export function useMockVoiceSession(): VoiceSession {
         later(700, () => emit({ type: 'ui_morph', turn_id: 1, card: STALE_TEST_CARD }));
       },
       noisyRecovery: () => startTurn(SCRIPTS.recovery, { noisy: true }),
+      outOfContextQuestion: () => {
+        ensureLive();
+        setNoiseFloorDb(QUIET_FLOOR);
+        cancelTurn(serverTurn.current);
+        const turn = ++serverTurn.current;
+        const query = "Who won yesterday's IPL match?";
+        emit({ type: 'telemetry', turn_id: turn, vad: 'SPEAKING', language: 'en-IN' });
+        at(turn, 140, () => emit({ type: 'telemetry', turn_id: turn, partial_transcript: 'Who won yesterday' }));
+        at(turn, 360, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: query }));
+        at(turn, 376, () => {
+          emit({
+            type: 'guardrail_update',
+            turn_id: turn,
+            decision: 'OUT_OF_CONTEXT',
+            score: 0.19,
+            source: 'NCERT Class 12 Physics • Electrostatics',
+            latency_ms: 16.0,
+            query,
+          });
+          emit({ type: 'telemetry', turn_id: turn, ttfa_ms: 185 });
+          emit({ type: 'bot-started-speaking', turn_id: turn });
+          emit({
+            type: 'bot-tts-text',
+            turn_id: turn,
+            text: 'This question is out of context. Please ask relevant STEM or NCERT questions.',
+          });
+        });
+        at(turn, 1950, () => emit({ type: 'bot-stopped-speaking', turn_id: turn }));
+      },
       bargeIn: () => {
         ensureLive();
         setNoiseFloorDb(QUIET_FLOOR);

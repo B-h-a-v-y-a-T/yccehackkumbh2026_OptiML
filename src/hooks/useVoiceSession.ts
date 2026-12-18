@@ -11,7 +11,8 @@
  *   • Standard RTVI bot events (bot-started-speaking, bot-tts-text, …) drive the
  *     orb + tutor caption; they get the active server turn_id attached.
  *   • Client actions go out as `client-message` `{ t, d: { action, ... } }`:
- *       force_wake, force_sleep, export_notes, set_mode, follow_up.
+ *       force_wake, force_sleep, export_notes, set_mode, follow_up,
+ *       apply_remediation, clear_remediation (Test Mode weak-topic remediation).
  *
  * Barge-in fence (voice_full integration_readme §3C): on `flush_audio` the bot
  * <audio> is muted at once; it is unmuted when a telemetry snapshot arrives with
@@ -75,7 +76,7 @@ export function useVoiceSession(): VoiceSession {
   const [noiseFloorDb, setNoiseFloorDb] = useState(-52);
   const [micDevices, setMicDevices] = useState<MicDevice[]>([{ id: 'default', label: 'Default microphone' }]);
   const [selectedMicId, setSelectedMicId] = useState('default');
-  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode'>>({
+  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation'>>({
     sessionState: 'DISCONNECTED',
     backendMode: 'cloud',
     cloudBytesSent: 0,
@@ -108,8 +109,15 @@ export function useVoiceSession(): VoiceSession {
   const { handleStemBrainMessage, onUserStartedSpeaking, markCardPending, notify, reset: resetStem } = stem;
 
   const state = useMemo<SessionState>(
-    () => ({ ...core, topic: stem.state.topic, keyterms: stem.state.keyterms, card: stem.state.card, cardVersion: stem.state.cardVersion }),
-    [core, stem.state.topic, stem.state.keyterms, stem.state.card, stem.state.cardVersion],
+    () => ({
+      ...core,
+      topic: stem.state.topic,
+      keyterms: stem.state.keyterms,
+      card: stem.state.card,
+      cardVersion: stem.state.cardVersion,
+      guardrail: stem.state.guardrail,
+    }),
+    [core, stem.state.topic, stem.state.keyterms, stem.state.card, stem.state.cardVersion, stem.state.guardrail],
   );
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -432,8 +440,10 @@ export function useVoiceSession(): VoiceSession {
       } catch (e) {
         if (stale()) return;
         const text = e instanceof Error ? e.message : String(e);
-        const hint = /fetch|NetworkError|HTTP 5|HTTP 404/i.test(text)
-          ? ' — is the backend running? (cd voice_full && python bot.py -t webrtc)'
+        const hint = /HTTP 404/i.test(text)
+          ? ' — something on the backend port is not the voice bot; start it with: cd voice_full && python bot.py -t webrtc'
+          : /fetch|NetworkError|HTTP 5/i.test(text)
+            ? ' — is the backend running? (cd voice_full && python bot.py -t webrtc)'
           : /Permission|NotAllowed/i.test(text)
             ? ' — allow microphone access'
             : '';
@@ -511,6 +521,7 @@ export function useVoiceSession(): VoiceSession {
       lectureNotes: () => void clientAction('export_notes'),
       staleTurnTest: simulatorOff,
       noisyRecovery: simulatorOff,
+      outOfContextQuestion: simulatorOff,
       reset: () => void connect(selectedMicId),
       playDemo: simulatorOff,
     }),
@@ -528,8 +539,11 @@ export function useVoiceSession(): VoiceSession {
       setBackendMode: (mode) => {
         if (clientAction('set_mode', { mode })) setInfo((i) => ({ ...i, backendMode: mode }));
       },
+      applyRemediation: (payload, speakFirst) =>
+        rtviSend('client-message', { t: 'apply_remediation', d: { payload, speak_first: speakFirst } }),
+      clearRemediation: () => void clientAction('clear_remediation'),
     }),
-    [clientAction, info, notify],
+    [clientAction, info, notify, rtviSend],
   );
 
   return {

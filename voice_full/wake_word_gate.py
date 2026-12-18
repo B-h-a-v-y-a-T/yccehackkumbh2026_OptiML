@@ -49,6 +49,8 @@ class PrivacyWakeWordGate(FrameProcessor):
         self.on_set_mode = None  # optional async callback(mode: str)
         self.on_export_notes = None  # optional async callback(): Person 2 lecture notes
         self.on_follow_up = None  # optional async callback(text: str): UI chip / typed question
+        self.on_apply_remediation = None  # optional async callback(payload: dict, speak_first: bool)
+        self.on_clear_remediation = None  # optional async callback()
 
     # ------------------------------------------------------------------ lifecycle
     async def _start(self) -> None:
@@ -139,3 +141,11 @@ class PrivacyWakeWordGate(FrameProcessor):
             mode = (data or {}).get("mode") if isinstance(data, dict) else None
             if mode in ("cloud", "offline") and self.on_set_mode is not None:
                 await self.on_set_mode(mode)
+        elif action == "apply_remediation":
+            # Test Mode -> "Explain in simple words": learning_db remediation payload.
+            payload = (data or {}).get("payload") if isinstance(data, dict) else None
+            if isinstance(payload, dict) and payload.get("topic") and self.on_apply_remediation is not None:
+                await self.on_apply_remediation(payload, bool((data or {}).get("speak_first", False)))
+        elif action == "clear_remediation":
+            if self.on_clear_remediation is not None:
+                await self.on_clear_remediation()

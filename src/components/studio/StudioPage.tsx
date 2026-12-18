@@ -1,9 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Activity, CheckCircle2, Info, NotebookText, PhoneOff, RotateCcw, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Activity, CheckCircle2, ClipboardCheck, Info, Mic, NotebookText, PhoneOff, RotateCcw, Sparkles, TrendingUp, TriangleAlert, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMockVoiceSession } from '../../hooks/useMockVoiceSession';
 import type { VoiceSession } from '../../hooks/useMockVoiceSession';
 import { useVoiceSession } from '../../hooks/useVoiceSession';
+import { useLearningEngine } from '../../hooks/useLearningEngine';
+import type { LearningLanguage } from '../../lib/learningI18n';
+import { TestModeView } from '../test/TestModeView';
+import { MasteryDashboard } from '../mastery/MasteryDashboard';
+import type { RemediationPayload, TestModeKind } from '../../types/learning';
 import { LiveStatusPill, VoiceModeSwitch } from './LiveStatusPill';
 import type { VoiceMode } from './LiveStatusPill';
 import { VaniVoiceOrb } from '../voice/VaniVoiceOrb';
@@ -93,28 +98,55 @@ function initialMode(autoplayDemo?: boolean): VoiceMode {
  */
 export function StudioPage({ onBack, autoplayDemo }: Props) {
   const [mode, setMode] = useState<VoiceMode>(() => initialMode(autoplayDemo));
+  /** Set when Live could not reach a voice backend and we dropped to Demo on our own. */
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  /** The user clicked Live in this visit: then show the connection error instead of auto-falling back. */
+  const userPickedLive = useRef(false);
   const onModeChange = (m: VoiceMode) => {
     try {
       window.localStorage.setItem(MODE_KEY, m);
     } catch {
       /* storage disabled */
     }
+    if (m === 'live') userPickedLive.current = true;
+    setFallbackNotice(null);
     setMode(m);
   };
+  const onBackendMissing = useCallback((reason: string) => {
+    if (userPickedLive.current) return;
+    // Not persisted: once `python bot.py -t webrtc` runs, the next visit connects live again.
+    setFallbackNotice(`No voice backend reachable (${reason}), so Demo mode is on. Start voice_full/bot.py and pick “live” to talk to the real tutor.`);
+    setMode('demo');
+  }, []);
   return mode === 'live' ? (
-    <LiveStudio key="live" onBack={onBack} mode={mode} onModeChange={onModeChange} />
+    <LiveStudio key="live" onBack={onBack} mode={mode} onModeChange={onModeChange} onBackendMissing={onBackendMissing} />
   ) : (
-    <DemoStudio key="demo" onBack={onBack} autoplayDemo={autoplayDemo} mode={mode} onModeChange={onModeChange} />
+    <DemoStudio
+      key="demo"
+      onBack={onBack}
+      autoplayDemo={autoplayDemo}
+      mode={mode}
+      onModeChange={onModeChange}
+      fallbackNotice={fallbackNotice}
+    />
   );
 }
 
 interface ViewProps extends Props {
   mode: VoiceMode;
   onModeChange: (m: VoiceMode) => void;
+  fallbackNotice?: string | null;
 }
 
-function LiveStudio(p: ViewProps) {
+/** Errors that mean "nothing that speaks /api/offer is there" (not mic or WebRTC problems). */
+const BACKEND_MISSING = /Failed to fetch|NetworkError|HTTP 404|HTTP 50[0-4]/i;
+
+function LiveStudio({ onBackendMissing, ...p }: ViewProps & { onBackendMissing: (reason: string) => void }) {
   const session = useVoiceSession();
+  const error = session.live?.error ?? null;
+  useEffect(() => {
+    if (error && BACKEND_MISSING.test(error)) onBackendMissing(error.replace(/ — .*$/, ''));
+  }, [error, onBackendMissing]);
   return <StudioView {...p} session={session} />;
 }
 
@@ -127,14 +159,131 @@ function DemoStudio(p: ViewProps) {
  * Focused Live Studio: the whiteboard takes ~¾ of the screen, the voice orb sits centred below it.
  * Telemetry opens from the header; the demo simulator stays hidden behind Ctrl+Shift+D.
  */
-function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewProps & { session: VoiceSession }) {
+function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, session }: ViewProps & { session: VoiceSession }) {
   const { state, controls, simulator, stem } = session;
+  const { notify } = stem;
+  useEffect(() => {
+    if (fallbackNotice) notify(fallbackNotice, 'warn');
+  }, [fallbackNotice, notify]);
   const live = session.live;
+
+  // Voice Quiz isolation: while it speaks and listens, mute the live tutor's mic so quiz audio
+  // never reaches the Pipecat session; restore it afterwards (only if we were the ones to mute).
+  const mutedRef = useRef(session.muted);
+  mutedRef.current = session.muted;
+  const toggleMuteRef = useRef(controls.toggleMute);
+  toggleMuteRef.current = controls.toggleMute;
+  const quizMutedLive = useRef(false);
+  const onVoiceQuizActive = useCallback(
+    (active: boolean) => {
+      if (!live) return;
+      if (active && !mutedRef.current) {
+        quizMutedLive.current = true;
+        toggleMuteRef.current();
+      } else if (!active && quizMutedLive.current) {
+        quizMutedLive.current = false;
+        if (mutedRef.current) toggleMuteRef.current();
+      }
+    },
+    [live],
+  );
   const orbSize = useOrbSize();
 
   const [hudOpen, setHudOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'studio' | 'test' | 'mastery'>('studio');
+  const [activeRemediation, setActiveRemediation] = useState<RemediationPayload | null>(null);
+  const [pendingLaunch, setPendingLaunch] = useState<{ mode: TestModeKind; topic: string | null; count?: number } | null>(null);
+  /** Whether the live voice tutor has received the current remediation payload. */
+  const [remediationSent, setRemediationSent] = useState(false);
+  const pendingVoiceRemediation = useRef<RemediationPayload | null>(null);
+  /** Teaching mode before remediation, restored afterwards (mirrors StemBrainBridge.clear_remediation_context). */
+  const preRemediationMode = useRef<{ personality: typeof stem.state.personality; socratic: boolean } | null>(null);
+  const learning = useLearningEngine();
+  const preferredLang = (['en-IN', 'hi-IN', 'mr-IN', 'ta-IN'].includes(learning.profile.student.preferred_language)
+    ? learning.profile.student.preferred_language
+    : 'hi-IN') as LearningLanguage;
+
+  // Hand the remediation to the live voice tutor; if the data channel is not open yet,
+  // keep it queued and retry whenever the live connection state changes.
+  const liveSessionState = live?.sessionState;
+  useEffect(() => {
+    const payload = pendingVoiceRemediation.current;
+    if (!payload || !live) return;
+    if (live.applyRemediation(payload, true)) {
+      pendingVoiceRemediation.current = null;
+      setRemediationSent(true);
+    }
+  }, [live, liveSessionState, activeRemediation]);
+
+  const clearVoiceRemediation = useCallback(() => {
+    pendingVoiceRemediation.current = null;
+    setRemediationSent(false);
+    live?.clearRemediation();
+    const prev = preRemediationMode.current;
+    preRemediationMode.current = null;
+    if (prev) {
+      stem.handleStemBrainMessage({
+        type: 'mode_update',
+        turn_id: Math.max(1, stem.latestTurnIdRef.current),
+        personality: prev.personality,
+        socratic: prev.socratic,
+      });
+    }
+  }, [live, stem]);
+
+  const handleExplainWeakTopic = useCallback(
+    async (topic: string) => {
+      const payload = await learning.getRemediationContext(topic);
+      if (!preRemediationMode.current) {
+        preRemediationMode.current = { personality: stem.state.personality, socratic: stem.state.socratic };
+      }
+      pendingVoiceRemediation.current = payload;
+      setRemediationSent(false);
+      setActiveRemediation(payload);
+      setActiveTab('studio');
+      const turnId = Math.max(1, stem.latestTurnIdRef.current);
+      // Seed the live/mock stem_brain whiteboard immediately without breaking turn_id rules.
+      stem.handleStemBrainMessage({
+        type: 'mode_update',
+        turn_id: turnId,
+        personality: payload.mode_update.personality,
+        socratic: payload.mode_update.socratic,
+      });
+      stem.handleStemBrainMessage({
+        type: 'keyterms_update',
+        turn_id: turnId,
+        topic: payload.keyterms_update.topic,
+        keyterms: payload.keyterms_update.keyterms,
+      });
+      stem.handleStemBrainMessage({
+        type: 'ui_morph',
+        turn_id: turnId,
+        card: payload.ui_morph.card,
+      });
+      stem.notify(`Simplified Mode active for ${topic}`, 'ok');
+    },
+    [learning, stem],
+  );
+
+  const handleLaunchRetest = useCallback(
+    async (topic?: string | null) => {
+      if (topic && activeRemediation?.topic === topic) {
+        await learning.completeRemediation(topic);
+        setActiveRemediation(null);
+        clearVoiceRemediation();
+      }
+      setPendingLaunch({ mode: 'weak_retest', topic: topic || learning.profile.weak_topics[0]?.topic || null, count: 3 });
+      setActiveTab('test');
+    },
+    [activeRemediation, clearVoiceRemediation, learning],
+  );
+
+  const handleCheckFoundation = useCallback((topic: string) => {
+    setPendingLaunch({ mode: 'topic_practice', topic, count: 2 });
+    setActiveTab('test');
+  }, []);
 
   // Every new lecture_notes payload opens the drawer.
   useEffect(() => {
@@ -173,11 +322,46 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewP
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas px-4">
       {/* ── Header ── */}
-      <header className="flex h-16 shrink-0 items-center gap-4">
+      <header className="flex h-16 shrink-0 items-center gap-3">
         <button onClick={onBack} aria-label="Back to home" className="shrink-0 rounded-md px-1 py-1 transition hover:opacity-80">
           <BrandMark />
         </button>
-        <KeytermRibbon topic={state.topic} keyterms={state.keyterms} enabled={session.keytermsEnabled} variant="inline" className="hidden flex-1 md:flex" />
+        {/* Segmented View Switcher: Live Studio | Test Mode | Mastery */}
+        <nav
+          aria-label="Workspace view"
+          className="flex shrink-0 items-center rounded-full border bg-panel/90 p-0.5 shadow-card"
+        >
+          {(
+            [
+              { id: 'studio', label: 'Live Studio', icon: Mic },
+              { id: 'test', label: 'Test Mode', icon: ClipboardCheck, dot: learning.profile.weak_topics.length > 0 },
+              { id: 'mastery', label: 'Mastery', icon: TrendingUp },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition',
+                  active ? 'bg-ink text-canvas shadow-sm' : 'text-muted hover:text-ink',
+                )}
+              >
+                <Icon size={13} />
+                <span className="hidden sm:inline">{tab.label}</span>
+                {'dot' in tab && tab.dot && !active && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose" title="Weak topic flagged" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+        {activeTab === 'studio' && (
+          <KeytermRibbon topic={state.topic} keyterms={state.keyterms} enabled={session.keytermsEnabled} variant="inline" className="hidden flex-1 xl:flex" />
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <VoiceModeSwitch mode={mode} onChange={onModeChange} />
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
@@ -225,32 +409,116 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewP
         )}
       </AnimatePresence>
 
-      {/* ── Whiteboard (~¾ of the screen) ── */}
-      <div className="h-[72vh] shrink-0">
-        <CompanionCanvas
-          card={state.card}
-          cardVersion={state.cardVersion}
-          onRecoveryChoose={controls.chooseRecoveryOption}
-          onStarter={controls.runStarter}
-          cardLoading={stem.state.cardLoading}
-          onFollowUp={stem.chooseFollowUp}
-          selectedFollowUp={stem.state.suggestedFollowUp}
-        />
-      </div>
+      {activeTab === 'test' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <TestModeView
+            profile={learning.profile}
+            backendMode={learning.backendMode}
+            loading={learning.loading}
+            initialLaunch={pendingLaunch}
+            onConsumeLaunch={() => setPendingLaunch(null)}
+            onStartTest={learning.startTest}
+            onSubmitTest={learning.submitTest}
+            onCheckAnswer={learning.checkAnswer}
+            onVoiceQuizActive={onVoiceQuizActive}
+            onExplainWeakTopic={(topic) => void handleExplainWeakTopic(topic)}
+            onOpenMastery={() => setActiveTab('mastery')}
+            language={preferredLang}
+            onLanguageChange={(lang) => void learning.setPreferredLanguage(lang)}
+          />
+        </div>
+      ) : activeTab === 'mastery' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <MasteryDashboard
+            profile={learning.profile}
+            backendMode={learning.backendMode}
+            onExplainWeakTopic={(topic) => void handleExplainWeakTopic(topic)}
+            onStartRetest={(topic) => void handleLaunchRetest(topic)}
+            onStartDiagnostic={() => setActiveTab('test')}
+            onCheckFoundation={handleCheckFoundation}
+            onResetDemo={learning.resetLocalDemoData}
+            language={preferredLang}
+            onLanguageChange={(lang) => void learning.setPreferredLanguage(lang)}
+          />
+        </div>
+      ) : (
+        <>
+          {/* ── Slim Dismissible Remediation Banner (only when launched from a weak topic) ── */}
+          <AnimatePresence>
+            {activeRemediation && (
+              <motion.div
+                key="rem-banner"
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-tomato/35 bg-tomato/10 px-3.5 py-2 text-[12.5px]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Sparkles size={14} className="shrink-0 text-tomato" />
+                  <span className="truncate font-medium">
+                    Weak-Topic Focus: <span className="text-tomato">{activeRemediation.topic}</span>
+                    <span className="mx-1.5 text-muted">•</span>
+                    <span className="text-muted">Simplified Mode Active ({activeRemediation.mode_update.personality})</span>
+                  </span>
+                  {live && (
+                    <span className="hidden shrink-0 font-mono text-[10.5px] text-muted sm:inline">
+                      {remediationSent ? '· tutor briefed' : '· briefs tutor on connect'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleLaunchRetest(activeRemediation.topic)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-dusk px-3 py-1 text-[11.5px] font-medium text-white transition hover:bg-dusk-600"
+                  >
+                    <RotateCcw size={12} /> Take 3-Q Mastery Check
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss remediation banner"
+                    onClick={() => {
+                      setActiveRemediation(null);
+                      clearVoiceRemediation();
+                    }}
+                    className="grid h-6 w-6 place-items-center rounded-full text-muted transition hover:bg-ink/10 hover:text-ink"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-      {/* ── Voice orb, centred below the board ── */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center">
-        <button
-          type="button"
-          onClick={controls.toggleMute}
-          aria-label={session.muted ? 'Unmute microphone' : 'Mute microphone'}
-          title={session.muted ? 'Muted: click to unmute' : 'Click to mute'}
-          className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-tomato/50"
-        >
-          <VaniVoiceOrb state={displayOrb} levelRef={session.levelRef} size={orbSize} />
-        </button>
+          {/* ── Whiteboard (~¾ of the screen) ── */}
+          <div className={cn('shrink-0', activeRemediation ? 'h-[66vh]' : 'h-[72vh]')}>
+            <CompanionCanvas
+              card={state.card}
+              cardVersion={state.cardVersion}
+              onRecoveryChoose={controls.chooseRecoveryOption}
+              onStarter={controls.runStarter}
+              cardLoading={stem.state.cardLoading}
+              onFollowUp={stem.chooseFollowUp}
+              selectedFollowUp={stem.state.suggestedFollowUp}
+              guardrail={stem.state.guardrail}
+              onDismissGuardrail={stem.dismissGuardrail}
+            />
+          </div>
 
-      </div>
+          {/* ── Voice orb, centred below the board ── */}
+          <div className="relative flex min-h-0 flex-1 items-center justify-center">
+            <button
+              type="button"
+              onClick={controls.toggleMute}
+              aria-label={session.muted ? 'Unmute microphone' : 'Mute microphone'}
+              title={session.muted ? 'Muted: click to unmute' : 'Click to mute'}
+              className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-tomato/50"
+            >
+              <VaniVoiceOrb state={displayOrb} levelRef={session.levelRef} size={orbSize} />
+            </button>
+          </div>
+        </>
+      )}
 
       {/* ── Telemetry bottom pop-up ── */}
       <AnimatePresence>
@@ -277,7 +545,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewP
       </AnimatePresence>
 
       {/* Bottom-left demo simulator: collapsed pill by default; Ctrl+Shift+D toggles it open. */}
-      {!live && <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} />}
+      {!live && <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} voiceQuiz={activeTab === 'test'} />}
 
       <NoticeToast notice={stem.state.notice} onDone={stem.dismissNotice} />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />

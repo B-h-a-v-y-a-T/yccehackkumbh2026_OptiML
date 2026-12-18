@@ -13,6 +13,7 @@
  * mirrors its outcome into this feed via the `stem_log` action.
  */
 import type { CoreServerMessage, LanguageTag, StemCard, VadState } from '../types/rtvi';
+import type { GuardrailState } from '../hooks/useStemBrainEvents';
 
 export type OrbState = 'IDLE' | 'LISTENING' | 'SPEAKING' | 'BARGE_IN';
 export type ConnectionState = 'connecting' | 'live' | 'ended';
@@ -56,6 +57,7 @@ export interface SessionState extends CoreSessionState {
   card: StemCard | null;
   /** Bumps on every accepted ui_morph so identical cards still re-animate. */
   cardVersion: number;
+  guardrail: GuardrailState | null;
 }
 
 export type LocalAction =

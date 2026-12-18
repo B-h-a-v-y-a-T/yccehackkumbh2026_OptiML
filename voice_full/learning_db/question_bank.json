@@ -1,0 +1,2256 @@
+{
+ "version": 2,
+ "_comment": "Single source of truth for the adaptive-learning question bank + prerequisite graph. Loaded by voice_full/learning_db (SQLite seed) and src/data/learningSeed.ts (demo-mode fallback).",
+ "prerequisites": {
+  "Dijkstra & Shortest Path": [
+   "Graph Traversal (BFS/DFS)"
+  ],
+  "Dynamic Programming": [
+   "Recursion & Binary Search"
+  ],
+  "Kirchhoff's Laws (KVL/KCL)": [
+   "Ohm's Law & Sign Convention"
+  ],
+  "RC Circuits & Time Constant": [
+   "Kirchhoff's Laws (KVL/KCL)"
+  ],
+  "Eigenvalues & Eigenvectors": [
+   "Matrices & Determinants"
+  ],
+  "Derivatives & Integrals": [
+   "Limits & Rates of Change"
+  ],
+  "Kinematics & Motion": [
+   "Derivatives & Integrals"
+  ]
+ },
+ "questions": [
+  {
+   "id": "alg-dijkstra-1",
+   "subject": "algorithms",
+   "topic": "Dijkstra & Shortest Path",
+   "subtopic": "Negative Edge Weights",
+   "difficulty": "easy",
+   "prompt": "Why does standard Dijkstra's algorithm fail when a graph contains negative edge weights?",
+   "options": [
+    "Once a node is popped as settled, a later negative edge can create a shorter path to it",
+    "Priority queues cannot store negative integers",
+    "Its time complexity becomes exponential",
+    "It enters an infinite loop on every connected graph"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Dijkstra greedily locks in the closest unvisited node, like picking the shortest highway toll once. If a later secret lane gives you a cashback (negative weight), Dijkstra never goes back to reopen that locked node.",
+   "simple_hint": "Think about what happens when Dijkstra marks a node as permanently 'visited'.",
+   "misconceptions": {
+    "3": "Confusing Dijkstra's greedy settlement flaw with Bellman-Ford negative-cycle loops.",
+    "1": "Assuming min-heaps cannot compare negative numbers (they can!).",
+    "2": "Thinking negative weights change heap complexity instead of correctness."
+   },
+   "concept_tag": "greedy_invariant",
+   "keyterms": [
+    "Dijkstra",
+    "shortest path",
+    "Bellman-Ford",
+    "min-heap",
+    "priority queue"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Dijkstra Greedy Lock-In",
+    "language": "python",
+    "code": [
+     "while heap:",
+     "    d, u = heapq.heappop(heap)",
+     "    if d > dist[u]: continue  # settled!",
+     "    for v, w in graph[u]:",
+     "        if d + w < dist[v]:",
+     "            dist[v] = d + w",
+     "            heapq.heappush(heap, (dist[v], v))"
+    ],
+    "highlight_lines": [
+     3,
+     5
+    ],
+    "follow_ups": [
+     "Show Bellman-Ford fix",
+     "Why use a min-heap?"
+    ]
+   }
+  },
+  {
+   "id": "alg-dijkstra-2",
+   "subject": "algorithms",
+   "topic": "Dijkstra & Shortest Path",
+   "subtopic": "Time Complexity",
+   "difficulty": "medium",
+   "prompt": "Using a binary min-heap on a graph with $V$ vertices and $E$ edges, what is the time complexity of Dijkstra's algorithm?",
+   "options": [
+    "$O(V^2)$",
+    "$O(V \\cdot E)$",
+    "$O(E)$",
+    "$O((V + E) \\log V)$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Every vertex is popped once and every edge can relax a neighbor inside the min-heap. Each heap push/pop takes log V time, giving O((V + E) log V).",
+   "simple_hint": "Count how many times each edge triggers a heap update.",
+   "misconceptions": {
+    "0": "Using the array-based Dijkstra complexity instead of the binary min-heap version.",
+    "1": "Confusing Dijkstra's complexity with Bellman-Ford's O(V * E).",
+    "2": "Forgetting the logarithmic factor of priority queue operations."
+   },
+   "concept_tag": "asymptotic_complexity",
+   "keyterms": [
+    "Dijkstra",
+    "min-heap",
+    "Big-O",
+    "time complexity",
+    "priority queue"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "Dijkstra: Array vs Min-Heap",
+    "plot_kind": "complexity",
+    "series": [
+     {
+      "name": "O((V+E) log V)",
+      "points": [
+       {
+        "x": 4,
+        "y": 16
+       },
+       {
+        "x": 8,
+        "y": 48
+       },
+       {
+        "x": 16,
+        "y": 128
+       },
+       {
+        "x": 32,
+        "y": 320
+       }
+      ]
+     },
+     {
+      "name": "O(V^2)",
+      "points": [
+       {
+        "x": 4,
+        "y": 16
+       },
+       {
+        "x": 8,
+        "y": 64
+       },
+       {
+        "x": 16,
+        "y": 256
+       },
+       {
+        "x": 32,
+        "y": 1024
+       }
+      ]
+     }
+    ],
+    "x_label": "Vertices (V)",
+    "y_label": "Operations",
+    "params": {
+     "heap": "binary"
+    },
+    "follow_ups": [
+     "When is O(V^2) faster?",
+     "Compare with BFS"
+    ]
+   }
+  },
+  {
+   "id": "alg-dijkstra-3",
+   "subject": "algorithms",
+   "topic": "Graph Traversal (BFS/DFS)",
+   "subtopic": "Unweighted Graphs",
+   "difficulty": "easy",
+   "prompt": "If all edges in a graph have equal weight $1$, which algorithm finds the shortest path in optimal $O(V + E)$ time?",
+   "options": [
+    "Depth-First Search (DFS)",
+    "Kruskal's algorithm",
+    "Floyd-Warshall",
+    "Breadth-First Search (BFS)"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "When every step costs 1, BFS ripples outward level by level like a wave in a pond. The first time the wave touches the destination, you are guaranteed to have the fewest hops.",
+   "simple_hint": "Think of exploring layer by layer from the start node.",
+   "misconceptions": {
+    "0": "Assuming DFS finds shortest paths (DFS can wander down a very long branch first).",
+    "2": "Choosing all-pairs O(V^3) Floyd-Warshall when a simple queue works.",
+    "1": "Confusing Minimum Spanning Tree (Kruskal) with Shortest Path."
+   },
+   "concept_tag": "bfs_level_order",
+   "keyterms": [
+    "BFS",
+    "DFS",
+    "shortest path",
+    "time complexity",
+    "adjacency list"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "BFS Shortest Path (Unit Weights)",
+    "language": "python",
+    "code": [
+     "queue = deque([src])",
+     "dist = {src: 0}",
+     "while queue:",
+     "    u = queue.popleft()",
+     "    for v in graph[u]:",
+     "        if v not in dist:",
+     "            dist[v] = dist[u] + 1",
+     "            queue.append(v)"
+    ],
+    "highlight_lines": [
+     4,
+     7
+    ],
+    "follow_ups": [
+     "Why FIFO queue?",
+     "Compare BFS vs Dijkstra"
+    ]
+   }
+  },
+  {
+   "id": "alg-dp-1",
+   "subject": "algorithms",
+   "topic": "Dynamic Programming",
+   "subtopic": "Core Properties",
+   "difficulty": "medium",
+   "prompt": "Which two properties MUST a problem satisfy for Dynamic Programming to be effective?",
+   "options": [
+    "Optimal substructure and overlapping subproblems",
+    "Greedy choice and randomized input",
+    "Disjoint subproblems and constant space",
+    "Sorted input and logarithmic branching"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "DP works when a big answer is built from smaller best answers (optimal substructure), AND those same smaller questions keep repeating so saving them in a notebook (memoization) saves tons of work.",
+   "simple_hint": "Why is Fibonacci a classic DP problem while Merge Sort is not?",
+   "misconceptions": {
+    "1": "Confusing Dynamic Programming with Greedy algorithms.",
+    "2": "Thinking disjoint subproblems need DP (disjoint ones use plain Divide & Conquer like Merge Sort).",
+    "3": "Confusing DP prerequisites with Binary Search."
+   },
+   "concept_tag": "dp_properties",
+   "keyterms": [
+    "dynamic programming",
+    "memoization",
+    "tabulation",
+    "recursion",
+    "divide and conquer"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Fibonacci Memoization",
+    "language": "python",
+    "code": [
+     "def fib(n, memo={}):",
+     "    if n <= 1: return n",
+     "    if n in memo: return memo[n]",
+     "    memo[n] = fib(n-1, memo) + fib(n-2, memo)",
+     "    return memo[n]"
+    ],
+    "highlight_lines": [
+     3,
+     4
+    ],
+    "follow_ups": [
+     "Convert to bottom-up",
+     "Show call tree overlap"
+    ]
+   }
+  },
+  {
+   "id": "alg-dp-2",
+   "subject": "algorithms",
+   "topic": "Dynamic Programming",
+   "subtopic": "Space Optimization",
+   "difficulty": "hard",
+   "prompt": "In the 0/1 Knapsack problem with $N$ items and capacity $W$, what is the minimum space complexity using a 1D DP array?",
+   "options": [
+    "$O(N)$ iterating items backwards",
+    "$O(W)$ iterating capacity backwards",
+    "$O(N \\cdot W)$",
+    "$O(1)$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "You only need the previous row to compute the next row. By walking capacity W backwards from right to left, you never accidentally reuse the same item twice in one turn.",
+   "simple_hint": "Why does iterating backwards prevent reusing an item?",
+   "misconceptions": {
+    "2": "Keeping the full 2D table when only the previous row is needed.",
+    "0": "Indexing by item count instead of knapsack capacity W.",
+    "3": "Assuming DP state can be dropped without depending on capacity."
+   },
+   "concept_tag": "knapsack_1d",
+   "keyterms": [
+    "knapsack",
+    "dynamic programming",
+    "tabulation",
+    "space complexity"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "1D 0/1 Knapsack Transition",
+    "latex": "dp[w] = \\max(dp[w],\\; val_i + dp[w - wt_i])",
+    "highlight_term": "dp[w - wt_i]",
+    "note": "Iterate w from W down to wt_i so each item is used at most once.",
+    "follow_ups": [
+     "Why backwards?",
+     "Compare with unbounded knapsack"
+    ]
+   }
+  },
+  {
+   "id": "alg-bsearch-1",
+   "subject": "algorithms",
+   "topic": "Recursion & Binary Search",
+   "subtopic": "Memoization vs Tabulation",
+   "difficulty": "easy",
+   "prompt": "What is the main difference between memoization and tabulation?",
+   "options": [
+    "Memoization is top-down recursion with caching; tabulation is bottom-up iteration",
+    "Memoization only works on graphs",
+    "Memoization uses a queue; tabulation uses a stack",
+    "Tabulation is always slower than naive recursion"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Memoization starts at the big question and caches answers as recursion hits smaller ones (top-down). Tabulation fills a small-to-big table using a simple loop (bottom-up), avoiding recursion stack overhead.",
+   "simple_hint": "Which one fills a table from base cases using a for-loop?",
+   "misconceptions": {
+    "2": "Confusing DP styles with BFS/DFS data structures.",
+    "3": "Thinking bottom-up tables recompute overlapping work.",
+    "1": "Restricting memoization only to graph problems."
+   },
+   "concept_tag": "top_down_vs_bottom_up",
+   "keyterms": [
+    "memoization",
+    "tabulation",
+    "dynamic programming",
+    "recursion"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Bottom-Up Tabulation",
+    "language": "python",
+    "code": [
+     "dp = [0] * (n + 1)",
+     "dp[1] = 1",
+     "for i in range(2, n + 1):",
+     "    dp[i] = dp[i-1] + dp[i-2]",
+     "return dp[n]"
+    ],
+    "highlight_lines": [
+     3,
+     4
+    ],
+    "follow_ups": [
+     "Optimize space to O(1)",
+     "Compare recursion depth"
+    ]
+   }
+  },
+  {
+   "id": "cir-kvl-1",
+   "subject": "circuits",
+   "topic": "Kirchhoff's Laws (KVL/KCL)",
+   "subtopic": "Conservation Principle",
+   "difficulty": "easy",
+   "prompt": "Kirchhoff's Voltage Law (KVL) and Kirchhoff's Current Law (KCL) are direct consequences of which conservation laws?",
+   "options": [
+    "KVL: Energy, KCL: Electric Charge",
+    "KVL: Momentum, KCL: Energy",
+    "KVL: Power, KCL: Resistance",
+    "KVL: Electric Charge, KCL: Energy"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Think of water pipes: KCL says water entering a T-junction must equal water leaving (charge cannot pile up). KVL says if you climb up a water tank and slide back to the start, your net height change is zero (energy conservation).",
+   "simple_hint": "Voltage is energy per unit charge; current is charge per second.",
+   "misconceptions": {
+    "3": "Swapping the conservation laws between KVL (energy) and KCL (charge).",
+    "1": "Confusing electrical laws with mechanical momentum.",
+    "2": "Confusing resistance/power with fundamental conserved quantities."
+   },
+   "concept_tag": "kvl_kcl_conservation",
+   "keyterms": [
+    "KVL",
+    "KCL",
+    "Kirchhoff's voltage law",
+    "Kirchhoff's current law",
+    "nodal analysis"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Kirchhoff's Laws",
+    "latex": "\\sum_{\\text{loop}} V_i = 0 \\qquad \\sum_{\\text{node}} I_{\\text{in}} = \\sum_{\\text{node}} I_{\\text{out}}",
+    "highlight_term": "V_i",
+    "note": "KVL = Energy conservation around a closed loop. KCL = Charge conservation at a node.",
+    "follow_ups": [
+     "Walk me through a loop",
+     "Mesh vs nodal analysis"
+    ]
+   }
+  },
+  {
+   "id": "cir-kvl-2",
+   "subject": "circuits",
+   "topic": "Kirchhoff's Laws (KVL/KCL)",
+   "subtopic": "Loop Sign Convention",
+   "difficulty": "medium",
+   "prompt": "A closed loop has a $12\\text{ V}$ battery and two series resistors $R_1 = 2\\,\\Omega$ and $R_2 = 4\\,\\Omega$. What is the voltage drop across $R_2$?",
+   "options": [
+    "$12\\text{ V}$",
+    "$4\\text{ V}$",
+    "$8\\text{ V}$",
+    "$6\\text{ V}$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Total resistance is 2 + 4 = 6 ohms, so current is 12 / 6 = 2 amps. R2 takes the bigger share: 2 A × 4 Ω = 8 V, leaving 4 V for R1 (and 8 + 4 = 12 V!).",
+   "simple_hint": "Use the voltage divider rule: V2 = V × R2 / (R1 + R2).",
+   "misconceptions": {
+    "1": "Giving the drop across R1 (4 V) instead of R2 (8 V).",
+    "3": "Assuming voltage splits equally regardless of resistance.",
+    "0": "Forgetting series resistors share the supply voltage (parallel gets full 12 V)."
+   },
+   "concept_tag": "voltage_divider",
+   "keyterms": [
+    "KVL",
+    "voltage divider",
+    "Ohm's law",
+    "resistor",
+    "mesh analysis"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Series Voltage Divider",
+    "latex": "V_2 = V_{\\text{in}} \\cdot \\frac{R_2}{R_1 + R_2} = 12 \\cdot \\frac{4}{6} = 8\\,\\text{V}",
+    "highlight_term": "8\\,\\text{V}",
+    "note": "Check KVL: +12 V - 4 V - 8 V = 0 V.",
+    "follow_ups": [
+     "What if they are parallel?",
+     "Explain current divider"
+    ]
+   }
+  },
+  {
+   "id": "cir-kvl-3",
+   "subject": "circuits",
+   "topic": "Kirchhoff's Laws (KVL/KCL)",
+   "subtopic": "Node Current Balance",
+   "difficulty": "easy",
+   "prompt": "At a circuit node, currents $3\\text{ A}$ and $2\\text{ A}$ enter, while $4\\text{ A}$ leaves through one branch. What is the current in the remaining branch?",
+   "options": [
+    "$5\\text{ A}$ leaving",
+    "$9\\text{ A}$ leaving",
+    "$1\\text{ A}$ leaving",
+    "$1\\text{ A}$ entering"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Total entering = 3 + 2 = 5 A. Since 4 A is already leaving, the last branch must carry 1 A leaving so nothing piles up at the junction.",
+   "simple_hint": "Sum entering = Sum leaving.",
+   "misconceptions": {
+    "3": "Reversing the sign/direction of the missing branch current.",
+    "0": "Adding entering currents while ignoring the 4 A already leaving.",
+    "1": "Adding all numbers together instead of balancing entering vs leaving."
+   },
+   "concept_tag": "kcl_balance",
+   "keyterms": [
+    "KCL",
+    "Kirchhoff's current law",
+    "nodal analysis",
+    "current divider"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "KCL at a Junction",
+    "latex": "3 + 2 = 4 + I_x \\implies I_x = 1\\,\\text{A (leaving)}",
+    "highlight_term": "I_x",
+    "note": "Total current entering any node always equals total leaving.",
+    "follow_ups": [
+     "Try a supernode example",
+     "How to pick reference node?"
+    ]
+   }
+  },
+  {
+   "id": "cir-rc-1",
+   "subject": "circuits",
+   "topic": "RC Circuits & Time Constant",
+   "subtopic": "Charging Curve",
+   "difficulty": "medium",
+   "prompt": "After exactly one time constant ($t = \\tau = RC$), a charging capacitor starting from $0\\text{ V}$ reaches approximately what percentage of $V_{\\text{supply}}$?",
+   "options": [
+    "$50\\%$",
+    "$36.8\\%$",
+    "$99.3\\%$",
+    "$63.2\\%$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Charging follows 1 − e^(-1) = 1 − 0.368 = 63.2%. Think of filling a bucket quickly when empty and slower near the top—after one time constant you're nearly two-thirds full.",
+   "simple_hint": "Substitute t = RC into V(t) = V_s (1 - e^{-t/RC}).",
+   "misconceptions": {
+    "1": "Giving the remaining gap / discharging fraction (e^-1 = 36.8%) instead of the charged voltage.",
+    "0": "Assuming linear charging instead of exponential.",
+    "2": "Confusing 1 time constant (63.2%) with 5 time constants (99.3%)."
+   },
+   "concept_tag": "rc_time_constant",
+   "keyterms": [
+    "RC circuit",
+    "time constant",
+    "capacitor",
+    "resistor"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "RC Capacitor Charging",
+    "plot_kind": "exponential",
+    "series": [
+     {
+      "name": "V_c / V_s (%)",
+      "points": [
+       {
+        "x": 0,
+        "y": 0
+       },
+       {
+        "x": 1,
+        "y": 63.2
+       },
+       {
+        "x": 2,
+        "y": 86.5
+       },
+       {
+        "x": 3,
+        "y": 95.0
+       },
+       {
+        "x": 4,
+        "y": 98.2
+       },
+       {
+        "x": 5,
+        "y": 99.3
+       }
+      ]
+     }
+    ],
+    "x_label": "Time (units of τ = RC)",
+    "y_label": "Charge (%)",
+    "params": {
+     "tau": "RC"
+    },
+    "follow_ups": [
+     "Show discharging curve",
+     "What happens at t = 5τ?"
+    ]
+   }
+  },
+  {
+   "id": "cir-rc-2",
+   "subject": "circuits",
+   "topic": "RC Circuits & Time Constant",
+   "subtopic": "Low-Pass Cutoff",
+   "difficulty": "hard",
+   "prompt": "What is the $-3\\text{ dB}$ cutoff frequency $f_c$ of a first-order RC low-pass filter?",
+   "options": [
+    "$RC$",
+    "$\\frac{1}{2\\pi RC}$",
+    "$\\frac{1}{RC}$",
+    "$2\\pi RC$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "At cutoff, capacitive reactance equals resistance (Xc = R). Since Xc = 1/(2πfC), solving for f gives 1/(2πRC) Hertz.",
+   "simple_hint": "Remember angular frequency ω_c = 1/RC, and ω = 2πf.",
+   "misconceptions": {
+    "0": "Giving time constant τ = RC (in seconds) instead of frequency (in Hz).",
+    "2": "Giving angular frequency ω_c = 1/RC (rad/s) instead of ordinary frequency f_c (Hz).",
+    "3": "Inverting the cutoff frequency formula."
+   },
+   "concept_tag": "rc_cutoff",
+   "keyterms": [
+    "low-pass filter",
+    "cutoff frequency",
+    "RC circuit",
+    "reactance",
+    "impedance"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "RC Low-Pass Cutoff Frequency",
+    "latex": "f_c = \\frac{1}{2\\pi RC}",
+    "highlight_term": "2\\pi RC",
+    "note": "At f = f_c, output voltage drops to 70.7% (−3 dB) of input.",
+    "follow_ups": [
+     "Why −3 dB?",
+     "Compare with high-pass filter"
+    ]
+   }
+  },
+  {
+   "id": "cir-rc-3",
+   "subject": "circuits",
+   "topic": "RC Circuits & Time Constant",
+   "subtopic": "Steady State DC",
+   "difficulty": "easy",
+   "prompt": "In a DC circuit after a very long time (steady state), how does an ideal capacitor behave?",
+   "options": [
+    "Short circuit (zero resistance)",
+    "Open circuit (zero current)",
+    "An inductor",
+    "A constant current source"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Once the bucket is completely full of charge, no more water flows into it. So at DC steady state, a capacitor blocks current completely—like an open switch.",
+   "simple_hint": "At DC, frequency f = 0. What happens to X_c = 1/(2πfC)?",
+   "misconceptions": {
+    "0": "Confusing a capacitor with an inductor (an inductor becomes a short circuit at DC steady state).",
+    "3": "Thinking a full capacitor keeps pushing current in steady DC.",
+    "2": "Mixing up reactive component behaviors."
+   },
+   "concept_tag": "cap_steady_state",
+   "keyterms": [
+    "capacitor",
+    "inductor",
+    "RC circuit",
+    "reactance"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Capacitor at DC Steady State",
+    "latex": "I_C = C \\frac{dV}{dt} = 0 \\quad \\text{(open circuit)}",
+    "highlight_term": "\\frac{dV}{dt} = 0",
+    "note": "Since DC voltage stops changing, steady-state capacitor current drops to zero.",
+    "follow_ups": [
+     "What about an inductor?",
+     "What happens at t = 0+?"
+    ]
+   }
+  },
+  {
+   "id": "lin-eig-1",
+   "subject": "linear_algebra",
+   "topic": "Eigenvalues & Eigenvectors",
+   "subtopic": "Geometric Meaning",
+   "difficulty": "easy",
+   "prompt": "What does an eigenvector $v$ satisfy when multiplied by a square matrix $A$?",
+   "options": [
+    "$Av = \\lambda v$ — it only scales, never rotates off its line",
+    "$Av = v^T$",
+    "$A$ rotates $v$ by $90^\\circ$",
+    "$Av = 0$ always"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "A matrix stretches and twists most arrows in space. Eigenvectors are the special stubborn arrows that stay on their exact same line—they only get stretched or flipped by the factor λ (the eigenvalue).",
+   "simple_hint": "Think of the axis of a spinning ceiling fan—points on the axis don't swing around.",
+   "misconceptions": {
+    "3": "Thinking Av = 0 always (that only happens when λ = 0, i.e. v is in the null space).",
+    "1": "Confusing matrix-vector scaling with vector transpose.",
+    "2": "Thinking eigenvectors rotate orthogonally instead of staying collinear."
+   },
+   "concept_tag": "eigenvector_definition",
+   "keyterms": [
+    "eigenvalue",
+    "eigenvector",
+    "determinant",
+    "null space",
+    "singular matrix"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Eigenvalue Equation",
+    "latex": "A v = \\lambda v \\iff (A - \\lambda I) v = 0",
+    "highlight_term": "\\lambda v",
+    "note": "Non-zero solution exists when det(A − λI) = 0.",
+    "follow_ups": [
+     "Compute a 2×2 example",
+     "What does λ = 0 mean?"
+    ]
+   }
+  },
+  {
+   "id": "lin-eig-2",
+   "subject": "linear_algebra",
+   "topic": "Eigenvalues & Eigenvectors",
+   "subtopic": "Determinant & Singularity",
+   "difficulty": "medium",
+   "prompt": "If one of the eigenvalues of a square matrix $A$ is $0$, what MUST be true about $A$?",
+   "options": [
+    "$A$ is symmetric",
+    "$A$ is singular (determinant = 0, not invertible)",
+    "$A$ is the identity matrix",
+    "All entries of $A$ are zero"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "The determinant equals the product of all eigenvalues. If even one eigenvalue is zero, the whole product collapses to zero—meaning the matrix squishes space flat and cannot be inverted.",
+   "simple_hint": "Remember: det(A) = λ₁ · λ₂ · ... · λₙ.",
+   "misconceptions": {
+    "2": "Identity matrix has all eigenvalues equal to 1, not 0.",
+    "0": "Symmetry relates to real eigenvalues, not whether one is zero.",
+    "3": "A matrix can be non-zero (like rank 1) and still have a zero eigenvalue."
+   },
+   "concept_tag": "singular_eigenvalue",
+   "keyterms": [
+    "eigenvalue",
+    "determinant",
+    "singular matrix",
+    "inverse matrix",
+    "rank"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Trace & Determinant Shortcuts",
+    "latex": "\\det(A) = \\prod_i \\lambda_i \\qquad \\operatorname{tr}(A) = \\sum_i \\lambda_i",
+    "highlight_term": "\\prod_i \\lambda_i",
+    "note": "One λ = 0 forces det(A) = 0, so A is singular (no inverse).",
+    "follow_ups": [
+     "Check with trace trick",
+     "Explain rank-nullity"
+    ]
+   }
+  },
+  {
+   "id": "lin-eig-3",
+   "subject": "linear_algebra",
+   "topic": "Eigenvalues & Eigenvectors",
+   "subtopic": "Trace Shortcut",
+   "difficulty": "easy",
+   "prompt": "For matrix $A = \\begin{bmatrix} 5 & 2 \\\\ 0 & 3 \\end{bmatrix}$, what are its eigenvalues?",
+   "options": [
+    "$8$ and $2$",
+    "$2$ and $3$",
+    "$5$ and $3$",
+    "$5$ and $0$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "For any upper-triangular matrix (zeros below the diagonal), the eigenvalues are literally sitting on the main diagonal! Here they are 5 and 3 (sanity check: sum = 8 = trace, product = 15 = det).",
+   "simple_hint": "Compute det(A − λI) = (5 − λ)(3 − λ) = 0.",
+   "misconceptions": {
+    "3": "Reading off-diagonal zero as an eigenvalue.",
+    "1": "Picking the off-diagonal entry 2 instead of the diagonal entry 5.",
+    "0": "Adding the diagonal entries together instead of reading each one."
+   },
+   "concept_tag": "triangular_eigenvalues",
+   "keyterms": [
+    "eigenvalue",
+    "determinant",
+    "matrix multiplication"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Characteristic Polynomial",
+    "latex": "(5 - \\lambda)(3 - \\lambda) = 0 \\implies \\lambda = 5,\\; 3",
+    "highlight_term": "5,\\; 3",
+    "note": "Quick check: trace = 5 + 3 = 8, det = 5 × 3 = 15.",
+    "follow_ups": [
+     "Find the eigenvectors",
+     "Does this work for 3×3?"
+    ]
+   }
+  },
+  {
+   "id": "cal-deriv-1",
+   "subject": "calculus",
+   "topic": "Derivatives & Integrals",
+   "subtopic": "Power Rule",
+   "difficulty": "easy",
+   "prompt": "What is the derivative $\\frac{d}{dx}(x^3)$?",
+   "options": [
+    "$3x^2$",
+    "$x^2$",
+    "$\\frac{x^4}{4}$",
+    "$3x^3$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Differentiation brings the power down in front and drops the exponent by 1: 3 comes down, power 3 becomes 2 → 3x². Think of slope/speed, not area!",
+   "simple_hint": "Bring the exponent down, then subtract 1 from the exponent.",
+   "misconceptions": {
+    "2": "Mixing up differentiation with integration (x^4 / 4 is the integral, not derivative!).",
+    "3": "Bringing the power down but forgetting to subtract 1 from the exponent.",
+    "1": "Dropping the exponent without multiplying by the old power."
+   },
+   "concept_tag": "power_rule_deriv",
+   "keyterms": [
+    "derivative",
+    "integral",
+    "chain rule",
+    "gradient"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Derivative Power Rule",
+    "latex": "\\frac{d}{dx}(x^n) = n x^{n-1} \\implies \\frac{d}{dx}(x^3) = 3x^2",
+    "highlight_term": "3x^2",
+    "note": "Don't swap with integration: ∫x^n dx = x^(n+1)/(n+1).",
+    "follow_ups": [
+     "Show chain rule example",
+     "Visualize slope vs area"
+    ]
+   }
+  },
+  {
+   "id": "cal-deriv-2",
+   "subject": "calculus",
+   "topic": "Derivatives & Integrals",
+   "subtopic": "Chain Rule",
+   "difficulty": "medium",
+   "prompt": "What is the derivative of $f(x) = \\sin(3x)$?",
+   "options": [
+    "$-3\\cos(3x)$",
+    "$3\\cos(3x)$",
+    "$\\sin(3)$",
+    "$\\cos(3x)$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Chain rule is like peeling an onion: differentiate the outside (sin → cos) keeping 3x inside, then multiply by the derivative of the inside (3x → 3). Result: 3 cos(3x).",
+   "simple_hint": "Remember to multiply by the derivative of the inner term 3x.",
+   "misconceptions": {
+    "3": "Forgetting the chain rule inner derivative factor of 3.",
+    "0": "Confusing the sign of derivative of sin(x) (+cos) with cos(x) (-sin).",
+    "2": "Treating sin as a constant coefficient."
+   },
+   "concept_tag": "chain_rule",
+   "keyterms": [
+    "chain rule",
+    "derivative",
+    "gradient"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Chain Rule: Peel the Onion",
+    "latex": "\\frac{d}{dx}\\sin(3x) = \\cos(3x) \\cdot \\underbrace{3}_{\\frac{d}{dx}(3x)} = 3\\cos(3x)",
+    "highlight_term": "3",
+    "note": "Always differentiate outside, keep inside unchanged, then multiply by inside's derivative.",
+    "follow_ups": [
+     "Try e^(2x^2)",
+     "Explain with speed/gears analogy"
+    ]
+   }
+  },
+  {
+   "id": "cal-deriv-3",
+   "subject": "calculus",
+   "topic": "Derivatives & Integrals",
+   "subtopic": "Physical Meaning",
+   "difficulty": "easy",
+   "prompt": "If $s(t)$ is a car's position vs time, what does the definite integral $\\int_0^5 v(t)\\,dt$ represent?",
+   "options": [
+    "Acceleration at $t = 5$",
+    "Net displacement between $t = 0$ and $t = 5$",
+    "Average speed divided by 5",
+    "Slope of the velocity graph"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Integrating velocity adds up tiny distance slices v·dt from 0 to 5 seconds—the area under the velocity-time graph—giving net displacement.",
+   "simple_hint": "Area under a v–t graph equals distance/displacement.",
+   "misconceptions": {
+    "0": "Confusing integral with derivative (derivative of velocity is acceleration).",
+    "3": "Reading slope (derivative) instead of area (integral).",
+    "2": "Forgetting the integral already sums over the whole time interval."
+   },
+   "concept_tag": "ftc_kinematics",
+   "keyterms": [
+    "integral",
+    "derivative",
+    "velocity",
+    "acceleration"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "Area Under v(t) = Displacement",
+    "plot_kind": "area",
+    "series": [
+     {
+      "name": "v(t) = 2t",
+      "points": [
+       {
+        "x": 0,
+        "y": 0
+       },
+       {
+        "x": 1,
+        "y": 2
+       },
+       {
+        "x": 2,
+        "y": 4
+       },
+       {
+        "x": 3,
+        "y": 6
+       },
+       {
+        "x": 4,
+        "y": 8
+       },
+       {
+        "x": 5,
+        "y": 10
+       }
+      ]
+     }
+    ],
+    "x_label": "Time t (s)",
+    "y_label": "Velocity v (m/s)",
+    "params": {
+     "area": "25 m"
+    },
+    "follow_ups": [
+     "Show acceleration slope",
+     "Negative velocity case"
+    ]
+   }
+  },
+  {
+   "id": "alg-graph-1",
+   "subject": "algorithms",
+   "topic": "Graph Traversal (BFS/DFS)",
+   "subtopic": "DFS Mechanics",
+   "difficulty": "easy",
+   "prompt": "Which data structure does an iterative Depth-First Search (DFS) use to decide which node to visit next?",
+   "options": [
+    "A stack (LIFO)",
+    "A hash map only",
+    "A queue (FIFO)",
+    "A min-heap"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "DFS is like exploring a cave: you keep walking down one tunnel and only come back when it ends. A stack remembers the last fork you passed, so you return to it first.",
+   "simple_hint": "DFS goes deep first: the most recently found node is explored next.",
+   "misconceptions": {
+    "2": "Mixing up DFS with BFS, which uses a queue.",
+    "3": "Thinking every graph search needs a priority queue like Dijkstra.",
+    "1": "Confusing the visited-set with the frontier structure."
+   },
+   "concept_tag": "dfs_stack",
+   "keyterms": [
+    "DFS",
+    "BFS",
+    "stack",
+    "queue",
+    "graph traversal"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Iterative DFS uses a stack",
+    "language": "python",
+    "code": [
+     "stack = [src]",
+     "seen = {src}",
+     "while stack:",
+     "    u = stack.pop()  # LIFO",
+     "    for v in graph[u]:",
+     "        if v not in seen:",
+     "            seen.add(v); stack.append(v)"
+    ],
+    "highlight_lines": [
+     1,
+     4
+    ],
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-graph-2",
+   "subject": "algorithms",
+   "topic": "Graph Traversal (BFS/DFS)",
+   "subtopic": "Traversal Complexity",
+   "difficulty": "medium",
+   "prompt": "With an adjacency list, what is the time complexity of a full BFS over a graph with $V$ vertices and $E$ edges?",
+   "options": [
+    "$O(V + E)$",
+    "$O(E \\log V)$",
+    "$O(V \\log V)$",
+    "$O(V^2)$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "BFS visits every vertex once and looks at every edge once (twice for undirected). So the work is just V plus E — like a postman visiting each house and walking each street once.",
+   "simple_hint": "Count how many times each vertex and each edge is touched.",
+   "misconceptions": {
+    "3": "Using the adjacency-matrix cost instead of the adjacency-list cost.",
+    "2": "Adding a sorting/heap log factor that plain BFS does not have.",
+    "1": "Confusing BFS with heap-based Dijkstra."
+   },
+   "concept_tag": "traversal_complexity",
+   "keyterms": [
+    "BFS",
+    "adjacency list",
+    "time complexity",
+    "Big-O"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "BFS cost",
+    "latex": "T(V,E) = O(V + E)",
+    "highlight_term": "V + E",
+    "note": "Each vertex enqueued once, each edge scanned once.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-graph-3",
+   "subject": "algorithms",
+   "topic": "Graph Traversal (BFS/DFS)",
+   "subtopic": "Cycle Detection",
+   "difficulty": "hard",
+   "prompt": "During DFS on a directed graph, finding an edge to a node that is still on the current recursion stack (\"grey\") means:",
+   "options": [
+    "BFS would find a shorter path",
+    "The graph has a directed cycle",
+    "The graph is a tree",
+    "The graph is disconnected"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Grey means 'I entered this node but haven't left yet'. If you reach it again while still inside, you walked in a loop and came back — that is a cycle.",
+   "simple_hint": "Grey = on the current path. Reaching your own path again means you looped.",
+   "misconceptions": {
+    "3": "Confusing reachability (connected components) with cycles.",
+    "2": "Thinking any DFS back-edge means a tree structure.",
+    "0": "Mixing cycle detection with shortest-path questions."
+   },
+   "concept_tag": "dfs_colors",
+   "keyterms": [
+    "DFS",
+    "cycle",
+    "back edge",
+    "recursion"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Grey node = cycle",
+    "language": "python",
+    "code": [
+     "def dfs(u):",
+     "    color[u] = GREY",
+     "    for v in graph[u]:",
+     "        if color[v] == GREY: return True  # cycle",
+     "        if color[v] == WHITE and dfs(v): return True",
+     "    color[u] = BLACK",
+     "    return False"
+    ],
+    "highlight_lines": [
+     4
+    ],
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-rec-1",
+   "subject": "algorithms",
+   "topic": "Recursion & Binary Search",
+   "subtopic": "Base Case",
+   "difficulty": "easy",
+   "prompt": "A recursive function keeps calling itself and the program crashes with a stack overflow. The most likely bug is:",
+   "options": [
+    "The base case is missing or never reached",
+    "Recursion is not allowed in Python",
+    "It uses too many local variables",
+    "The function returns an integer"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Recursion is like a stack of plates: every call adds one plate. The base case is the rule that says 'stop adding plates'. Without it, the stack grows until it topples.",
+   "simple_hint": "Ask: when does the function stop calling itself?",
+   "misconceptions": {
+    "3": "Thinking the return type causes recursion depth problems.",
+    "2": "Blaming local variables instead of unbounded call depth.",
+    "1": "Believing recursion is unsupported rather than depth-limited."
+   },
+   "concept_tag": "base_case",
+   "keyterms": [
+    "recursion",
+    "base case",
+    "call stack",
+    "stack overflow"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Every recursion needs a stop",
+    "language": "python",
+    "code": [
+     "def fact(n):",
+     "    if n <= 1:      # base case",
+     "        return 1",
+     "    return n * fact(n - 1)"
+    ],
+    "highlight_lines": [
+     2,
+     3
+    ],
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-rec-2",
+   "subject": "algorithms",
+   "topic": "Recursion & Binary Search",
+   "subtopic": "Naive Fibonacci",
+   "difficulty": "medium",
+   "prompt": "What is the time complexity of the naive recursive `fib(n) = fib(n-1) + fib(n-2)` with no memoization?",
+   "options": [
+    "$O(2^n)$ (exponential)",
+    "$O(1)$",
+    "$O(n \\log n)$",
+    "$O(n)$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Each call splits into two more calls, like a family tree doubling every generation. The same fib values get recomputed again and again, so work grows exponentially.",
+   "simple_hint": "Draw the call tree for fib(5) and count repeated nodes.",
+   "misconceptions": {
+    "3": "Assuming each value is computed once (that is only true with memoization).",
+    "2": "Guessing a divide-and-conquer cost like merge sort.",
+    "1": "Thinking a short formula means constant time."
+   },
+   "concept_tag": "recursion_tree",
+   "keyterms": [
+    "recursion",
+    "Fibonacci",
+    "memoization",
+    "time complexity"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "fib(n) call count explodes",
+    "plot_kind": "complexity",
+    "series": [
+     {
+      "name": "naive calls",
+      "points": [
+       {
+        "x": 5,
+        "y": 15
+       },
+       {
+        "x": 10,
+        "y": 177
+       },
+       {
+        "x": 15,
+        "y": 1973
+       }
+      ]
+     },
+     {
+      "name": "memoized",
+      "points": [
+       {
+        "x": 5,
+        "y": 5
+       },
+       {
+        "x": 10,
+        "y": 10
+       },
+       {
+        "x": 15,
+        "y": 15
+       }
+      ]
+     }
+    ],
+    "x_label": "n",
+    "y_label": "calls",
+    "params": {},
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-rec-3",
+   "subject": "algorithms",
+   "topic": "Recursion & Binary Search",
+   "subtopic": "Binary Search Precondition",
+   "difficulty": "easy",
+   "prompt": "Binary search finds an element in $O(\\log n)$ time. What must be true about the array?",
+   "options": [
+    "It must contain only positive numbers",
+    "Its length must be a power of 2",
+    "It must have no duplicates",
+    "It must be sorted"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Binary search is like guessing a number between 1 and 100 with 'higher/lower' hints. The hints only make sense if the numbers are in order.",
+   "simple_hint": "Why can we throw away half the array after one comparison?",
+   "misconceptions": {
+    "0": "Thinking the values' sign matters instead of their order.",
+    "1": "Believing halving only works on power-of-two lengths.",
+    "2": "Confusing a correctness requirement with a uniqueness nice-to-have."
+   },
+   "concept_tag": "sorted_precondition",
+   "keyterms": [
+    "binary search",
+    "sorted array",
+    "log n",
+    "divide and conquer"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Halving needs sorted order",
+    "language": "python",
+    "code": [
+     "lo, hi = 0, len(a) - 1",
+     "while lo <= hi:",
+     "    mid = (lo + hi) // 2",
+     "    if a[mid] == x: return mid",
+     "    if a[mid] < x: lo = mid + 1  # needs sorted a",
+     "    else: hi = mid - 1"
+    ],
+    "highlight_lines": [
+     5
+    ],
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-dijkstra-4",
+   "subject": "algorithms",
+   "topic": "Dijkstra & Shortest Path",
+   "subtopic": "Edge Relaxation",
+   "difficulty": "medium",
+   "prompt": "In Dijkstra's algorithm, what does \"relaxing\" an edge $(u, v)$ with weight $w$ mean?",
+   "options": [
+    "Doubling the weight to discourage it",
+    "If $dist[u] + w < dist[v]$, update $dist[v]$",
+    "Marking $v$ as visited immediately",
+    "Deleting the edge if it is too long"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Relaxing is like finding a cheaper route to a friend's house: if going via u is shorter than what you knew, you update your best-known distance to v.",
+   "simple_hint": "Relaxation only ever makes a distance smaller.",
+   "misconceptions": {
+    "3": "Thinking relaxation modifies the graph instead of the distance table.",
+    "0": "Confusing relaxation with penalty/weighting schemes.",
+    "2": "Mixing up relaxation with settling a node."
+   },
+   "concept_tag": "relaxation",
+   "keyterms": [
+    "Dijkstra",
+    "relaxation",
+    "shortest path",
+    "distance table"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Relax edge (u, v)",
+    "latex": "dist[v] \\leftarrow \\min(dist[v],\\; dist[u] + w)",
+    "highlight_term": "\\min",
+    "note": "Keep the smaller of the old and the new route.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-dp-3",
+   "subject": "algorithms",
+   "topic": "Dynamic Programming",
+   "subtopic": "When DP Applies",
+   "difficulty": "easy",
+   "prompt": "Dynamic programming speeds up a recursive solution mainly when the problem has:",
+   "options": [
+    "Random inputs",
+    "Overlapping subproblems and optimal substructure",
+    "No recursion at all",
+    "Only one subproblem"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "DP is like writing answers in a notebook so you never solve the same homework question twice. It helps only when the same sub-questions keep coming back.",
+   "simple_hint": "What does memoization store, and when is it reused?",
+   "misconceptions": {
+    "3": "Thinking DP helps even without repeated work.",
+    "0": "Confusing DP with randomized algorithms.",
+    "2": "Believing DP and recursion are unrelated."
+   },
+   "concept_tag": "overlapping_subproblems",
+   "keyterms": [
+    "dynamic programming",
+    "memoization",
+    "overlapping subproblems",
+    "optimal substructure"
+   ],
+   "whiteboard_card": {
+    "card_type": "code_highlight",
+    "title": "Memoize repeated subproblems",
+    "language": "python",
+    "code": [
+     "@lru_cache(None)",
+     "def fib(n):",
+     "    if n < 2: return n",
+     "    return fib(n-1) + fib(n-2)"
+    ],
+    "highlight_lines": [
+     1
+    ],
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "alg-dp-4",
+   "subject": "algorithms",
+   "topic": "Dynamic Programming",
+   "subtopic": "Greedy vs DP",
+   "difficulty": "hard",
+   "prompt": "Coins are {1, 3, 4} and the target is 6. Greedy (take the largest coin first) uses 3 coins (4+1+1). What does DP find?",
+   "options": [
+    "6 coins",
+    "2 coins (3+3)",
+    "1 coin",
+    "3 coins — greedy is always optimal"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Greedy grabs the biggest coin and gets stuck with small change. DP tries every option for each amount and remembers the best, so it discovers 3+3.",
+   "simple_hint": "Build a table: best[0..6] using coins 1, 3, 4.",
+   "misconceptions": {
+    "3": "Believing greedy coin change is always optimal for every coin set.",
+    "2": "Ignoring that no single coin equals 6.",
+    "0": "Counting only 1-coins."
+   },
+   "concept_tag": "greedy_vs_dp",
+   "keyterms": [
+    "dynamic programming",
+    "greedy",
+    "coin change",
+    "optimal substructure"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Coin change recurrence",
+    "latex": "best[a] = 1 + \\min_{c \\in \\{1,3,4\\}} best[a - c]",
+    "highlight_term": "\\min",
+    "note": "best[6] = 1 + best[3] = 2.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-ohm-1",
+   "subject": "circuits",
+   "topic": "Ohm's Law & Sign Convention",
+   "subtopic": "Ohm's Law",
+   "difficulty": "easy",
+   "prompt": "A $5\\,\\Omega$ resistor carries a current of $2\\,A$. What is the voltage across it?",
+   "options": [
+    "$0.4\\,V$",
+    "$10\\,V$",
+    "$7\\,V$",
+    "$2.5\\,V$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Voltage is like water pressure pushing current through a narrow pipe (resistance). V = I × R = 2 × 5 = 10 V.",
+   "simple_hint": "Use V = I R.",
+   "misconceptions": {
+    "3": "Dividing R by I instead of multiplying.",
+    "2": "Adding current and resistance.",
+    "0": "Computing I / R instead of I × R."
+   },
+   "concept_tag": "ohms_law",
+   "keyterms": [
+    "Ohm's law",
+    "voltage",
+    "current",
+    "resistance"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Ohm's law",
+    "latex": "V = I\\,R = 2 \\times 5 = 10\\,V",
+    "highlight_term": "V = I\\,R",
+    "note": "Pressure = flow × narrowness.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-ohm-2",
+   "subject": "circuits",
+   "topic": "Ohm's Law & Sign Convention",
+   "subtopic": "Series Resistors",
+   "difficulty": "easy",
+   "prompt": "A $10\\,V$ battery drives two resistors in series: $2\\,\\Omega$ and $3\\,\\Omega$. What current flows?",
+   "options": [
+    "$3.33\\,A$",
+    "$2\\,A$",
+    "$5\\,A$",
+    "$0.5\\,A$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "In series the current has only one road, so resistances add: 2 + 3 = 5 Ω. Then I = V / R = 10 / 5 = 2 A.",
+   "simple_hint": "Series resistors simply add up.",
+   "misconceptions": {
+    "2": "Using only the 2 Ω resistor.",
+    "3": "Computing R / V instead of V / R.",
+    "0": "Using only the 3 Ω resistor."
+   },
+   "concept_tag": "series_resistance",
+   "keyterms": [
+    "series",
+    "Ohm's law",
+    "resistance",
+    "current"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Series: resistances add",
+    "latex": "R_{eq} = 2 + 3 = 5\\,\\Omega,\\quad I = \\tfrac{10}{5} = 2\\,A",
+    "highlight_term": "R_{eq}",
+    "note": "One path, same current everywhere.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-ohm-3",
+   "subject": "circuits",
+   "topic": "Ohm's Law & Sign Convention",
+   "subtopic": "Parallel Resistors",
+   "difficulty": "medium",
+   "prompt": "What is the equivalent resistance of $6\\,\\Omega$ and $3\\,\\Omega$ connected in parallel?",
+   "options": [
+    "$9\\,\\Omega$",
+    "$4.5\\,\\Omega$",
+    "$18\\,\\Omega$",
+    "$2\\,\\Omega$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Parallel resistors are like extra checkout lanes: more lanes, less waiting. R = (6 × 3)/(6 + 3) = 2 Ω — smaller than either one.",
+   "simple_hint": "Parallel equivalent is always smaller than the smallest resistor.",
+   "misconceptions": {
+    "0": "Adding parallel resistors as if they were in series.",
+    "1": "Taking the plain average.",
+    "2": "Multiplying without dividing by the sum."
+   },
+   "concept_tag": "parallel_resistance",
+   "keyterms": [
+    "parallel",
+    "equivalent resistance",
+    "Ohm's law"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Parallel: product over sum",
+    "latex": "R_{eq} = \\frac{6 \\cdot 3}{6 + 3} = 2\\,\\Omega",
+    "highlight_term": "\\frac{6 \\cdot 3}{6 + 3}",
+    "note": "More paths → less total resistance.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-ohm-4",
+   "subject": "circuits",
+   "topic": "Ohm's Law & Sign Convention",
+   "subtopic": "Passive Sign Convention",
+   "difficulty": "medium",
+   "prompt": "Current enters a resistor at terminal A and leaves at terminal B. Which terminal is at the higher potential?",
+   "options": [
+    "Both are equal",
+    "Terminal A",
+    "Terminal B",
+    "It depends on the battery only"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Current flows downhill through a resistor, like water flowing from a high tank to a low one. So where it enters (A) is the higher potential — that is a voltage drop.",
+   "simple_hint": "Across a resistor, current flows from + to −.",
+   "misconceptions": {
+    "2": "Reversing the drop direction (a common KVL sign error).",
+    "0": "Thinking a resistor carrying current has no voltage across it.",
+    "3": "Ignoring the local current direction."
+   },
+   "concept_tag": "sign_convention",
+   "keyterms": [
+    "voltage drop",
+    "sign convention",
+    "potential",
+    "KVL"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Current flows downhill",
+    "latex": "V_A - V_B = I\\,R > 0",
+    "highlight_term": "V_A - V_B",
+    "note": "Entering terminal = + side of the drop.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-kvl-4",
+   "subject": "circuits",
+   "topic": "Kirchhoff's Laws (KVL/KCL)",
+   "subtopic": "KCL at a Node",
+   "difficulty": "easy",
+   "prompt": "At a node, $3\\,A$ flows in through one wire and $1\\,A$ flows out through another. How much current leaves through the third wire?",
+   "options": [
+    "$4\\,A$",
+    "$0\\,A$",
+    "$3\\,A$",
+    "$2\\,A$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "A node is like a road junction: cars in = cars out. 3 A comes in, 1 A leaves on one road, so 2 A must leave on the other.",
+   "simple_hint": "KCL: total in = total out.",
+   "misconceptions": {
+    "0": "Adding all currents instead of balancing in vs out.",
+    "2": "Ignoring the 1 A that already left.",
+    "1": "Thinking currents cancel to zero on one wire."
+   },
+   "concept_tag": "kcl_node",
+   "keyterms": [
+    "KCL",
+    "node",
+    "current",
+    "conservation of charge"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "KCL at a node",
+    "latex": "\\sum I_{in} = \\sum I_{out} \\Rightarrow 3 = 1 + I",
+    "highlight_term": "\\sum I_{in} = \\sum I_{out}",
+    "note": "Charge does not pile up at a junction.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cir-rc-4",
+   "subject": "circuits",
+   "topic": "RC Circuits & Time Constant",
+   "subtopic": "Charging Duration",
+   "difficulty": "easy",
+   "prompt": "After about how many time constants $\\tau$ is a charging capacitor considered fully (~99%) charged?",
+   "options": [
+    "$2\\tau$",
+    "$100\\tau$",
+    "$1\\tau$",
+    "$5\\tau$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Charging is like filling a bucket that fills slower as it gets fuller. After 1τ it is 63% full; by 5τ it is over 99% — practically full.",
+   "simple_hint": "Remember 63% at 1τ and keep multiplying the remaining gap by e⁻¹.",
+   "misconceptions": {
+    "2": "Thinking 1τ means fully charged (it is only 63%).",
+    "0": "Stopping at 86%.",
+    "1": "Overestimating the time needed."
+   },
+   "concept_tag": "rc_five_tau",
+   "keyterms": [
+    "time constant",
+    "RC circuit",
+    "capacitor",
+    "exponential"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "Capacitor charging curve",
+    "plot_kind": "exponential",
+    "series": [
+     {
+      "name": "V/Vs",
+      "points": [
+       {
+        "x": 0,
+        "y": 0
+       },
+       {
+        "x": 1,
+        "y": 63
+       },
+       {
+        "x": 2,
+        "y": 86
+       },
+       {
+        "x": 3,
+        "y": 95
+       },
+       {
+        "x": 5,
+        "y": 99
+       }
+      ]
+     }
+    ],
+    "x_label": "time (τ)",
+    "y_label": "% charged",
+    "params": {
+     "5τ": "99%"
+    },
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "lin-mat-1",
+   "subject": "linear_algebra",
+   "topic": "Matrices & Determinants",
+   "subtopic": "Matrix Shapes",
+   "difficulty": "easy",
+   "prompt": "What is the shape of the product $AB$ if $A$ is $2 \\times 3$ and $B$ is $3 \\times 4$?",
+   "options": [
+    "$3 \\times 3$",
+    "Not defined",
+    "$2 \\times 4$",
+    "$4 \\times 2$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Think of dominoes: the inner numbers (3 and 3) must match and then disappear. The outer numbers stay: 2 × 4.",
+   "simple_hint": "Inner dimensions match, outer dimensions remain.",
+   "misconceptions": {
+    "0": "Keeping the inner dimensions instead of the outer ones.",
+    "3": "Reversing the order of the result shape.",
+    "1": "Thinking the inner dimensions do not match."
+   },
+   "concept_tag": "matrix_shapes",
+   "keyterms": [
+    "matrix multiplication",
+    "dimensions",
+    "matrix"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Shapes in a product",
+    "latex": "(2 \\times \\cancel{3})(\\cancel{3} \\times 4) = 2 \\times 4",
+    "highlight_term": "2 \\times 4",
+    "note": "Inner sizes must agree.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "lin-mat-2",
+   "subject": "linear_algebra",
+   "topic": "Matrices & Determinants",
+   "subtopic": "2×2 Determinant",
+   "difficulty": "easy",
+   "prompt": "What is $\\det\\begin{pmatrix} 2 & 1 \\\\ 4 & 3 \\end{pmatrix}$?",
+   "options": [
+    "$10$",
+    "$2$",
+    "$-2$",
+    "$6$"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "For a 2×2 matrix, multiply the main diagonal and subtract the other diagonal: 2·3 − 1·4 = 6 − 4 = 2.",
+   "simple_hint": "det = ad − bc.",
+   "misconceptions": {
+    "0": "Adding the diagonal products instead of subtracting.",
+    "2": "Subtracting in the wrong order (bc − ad).",
+    "3": "Using only the main diagonal."
+   },
+   "concept_tag": "determinant_2x2",
+   "keyterms": [
+    "determinant",
+    "matrix",
+    "ad - bc"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "2×2 determinant",
+    "latex": "\\det = ad - bc = 2\\cdot3 - 1\\cdot4 = 2",
+    "highlight_term": "ad - bc",
+    "note": "Main diagonal minus the other one.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "lin-mat-3",
+   "subject": "linear_algebra",
+   "topic": "Matrices & Determinants",
+   "subtopic": "Singular Matrices",
+   "difficulty": "medium",
+   "prompt": "If $\\det(A) = 0$ for a square matrix $A$, then:",
+   "options": [
+    "$A$ is the identity matrix",
+    "$A$ has no inverse (it is singular)",
+    "$A$ is always symmetric",
+    "$A$ has all entries zero"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "The determinant measures how much the matrix stretches area. Zero means it squashes space flat — and you can't un-squash a pancake back into a ball, so there's no inverse.",
+   "simple_hint": "Think of det as an area scale factor.",
+   "misconceptions": {
+    "0": "Confusing det = 0 with det = 1.",
+    "3": "Thinking only the zero matrix has det 0.",
+    "2": "Linking determinant to symmetry."
+   },
+   "concept_tag": "singular_matrix",
+   "keyterms": [
+    "determinant",
+    "inverse",
+    "singular matrix"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "det = 0 → no inverse",
+    "latex": "A^{-1} = \\frac{1}{\\det A}\\,\\mathrm{adj}(A)",
+    "highlight_term": "\\frac{1}{\\det A}",
+    "note": "Dividing by zero is impossible.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "lin-mat-4",
+   "subject": "linear_algebra",
+   "topic": "Matrices & Determinants",
+   "subtopic": "Non-Commutativity",
+   "difficulty": "medium",
+   "prompt": "For two general square matrices $A$ and $B$, which statement is true?",
+   "options": [
+    "$AB = BA$ always",
+    "$AB = A + B$",
+    "$AB$ is never defined",
+    "$AB$ and $BA$ are usually different"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "Matrix multiplication is like putting on socks and shoes: the order matters. Rotate-then-stretch is usually different from stretch-then-rotate.",
+   "simple_hint": "Try a quick 2×2 example both ways.",
+   "misconceptions": {
+    "0": "Carrying over the commutative rule from ordinary numbers.",
+    "2": "Thinking square matrices cannot be multiplied.",
+    "1": "Confusing multiplication with addition."
+   },
+   "concept_tag": "noncommutative",
+   "keyterms": [
+    "matrix multiplication",
+    "commutative",
+    "matrix"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Order matters",
+    "latex": "AB \\neq BA \\text{ (in general)}",
+    "highlight_term": "AB \\neq BA",
+    "note": "Socks then shoes ≠ shoes then socks.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "lin-eig-4",
+   "subject": "linear_algebra",
+   "topic": "Eigenvalues & Eigenvectors",
+   "subtopic": "Diagonal Matrices",
+   "difficulty": "easy",
+   "prompt": "What are the eigenvalues of $\\begin{pmatrix} 3 & 0 \\\\ 0 & 7 \\end{pmatrix}$?",
+   "options": [
+    "$10$ only",
+    "$3$ and $7$",
+    "$0$ and $0$",
+    "$21$ only"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "A diagonal matrix just stretches the x-axis by 3 and the y-axis by 7. Those stretch factors are exactly its eigenvalues.",
+   "simple_hint": "Solve det(A − λI) = (3 − λ)(7 − λ) = 0.",
+   "misconceptions": {
+    "2": "Reading the off-diagonal zeros as eigenvalues.",
+    "0": "Using the trace (sum) as the only eigenvalue.",
+    "3": "Using the determinant (product) as the only eigenvalue."
+   },
+   "concept_tag": "diagonal_eigen",
+   "keyterms": [
+    "eigenvalue",
+    "diagonal matrix",
+    "characteristic equation"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Diagonal → eigenvalues on the diagonal",
+    "latex": "(3-\\lambda)(7-\\lambda) = 0 \\Rightarrow \\lambda = 3, 7",
+    "highlight_term": "\\lambda = 3, 7",
+    "note": "Each axis is stretched by its own factor.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-lim-1",
+   "subject": "calculus",
+   "topic": "Limits & Rates of Change",
+   "subtopic": "Standard Limit",
+   "difficulty": "easy",
+   "prompt": "What is $\\displaystyle\\lim_{x \\to 0} \\frac{\\sin x}{x}$?",
+   "options": [
+    "$0$",
+    "$\\infty$",
+    "Undefined",
+    "$1$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "For tiny angles, sin x and x are almost the same length (zoom in on the unit circle). Their ratio gets closer and closer to 1.",
+   "simple_hint": "Compare sin(0.01) with 0.01.",
+   "misconceptions": {
+    "0": "Plugging in x = 0 on top only and ignoring the bottom.",
+    "1": "Thinking dividing by something near zero always blows up.",
+    "2": "Confusing 'not defined at 0' with 'no limit'."
+   },
+   "concept_tag": "standard_limit",
+   "keyterms": [
+    "limit",
+    "sin x / x",
+    "small angle"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "A famous limit",
+    "latex": "\\lim_{x\\to 0} \\frac{\\sin x}{x} = 1",
+    "highlight_term": "= 1",
+    "note": "Tiny arcs look like straight lines.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-lim-2",
+   "subject": "calculus",
+   "topic": "Limits & Rates of Change",
+   "subtopic": "Removable 0/0",
+   "difficulty": "medium",
+   "prompt": "Evaluate $\\displaystyle\\lim_{x \\to 2} \\frac{x^2 - 4}{x - 2}$.",
+   "options": [
+    "$2$",
+    "It does not exist",
+    "$4$",
+    "$0$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Plugging 2 gives 0/0, which is a 'hidden' answer, not a final one. Factor: (x−2)(x+2)/(x−2) = x + 2 → 4.",
+   "simple_hint": "Factor the top first.",
+   "misconceptions": {
+    "3": "Reading 0/0 as zero.",
+    "0": "Cancelling incorrectly to get x.",
+    "1": "Thinking 0/0 always means the limit does not exist."
+   },
+   "concept_tag": "removable_discontinuity",
+   "keyterms": [
+    "limit",
+    "factorization",
+    "indeterminate form"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Cancel the hidden factor",
+    "latex": "\\frac{(x-2)(x+2)}{x-2} = x + 2 \\to 4",
+    "highlight_term": "x + 2",
+    "note": "0/0 means: simplify first.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-lim-3",
+   "subject": "calculus",
+   "topic": "Limits & Rates of Change",
+   "subtopic": "Derivative as a Limit",
+   "difficulty": "medium",
+   "prompt": "The derivative $f'(x)$ is defined as:",
+   "options": [
+    "$\\lim_{h\\to 0} \\frac{f(x+h) - f(x)}{h}$",
+    "$f(x+h) - f(x)$",
+    "$\\int f(x)\\,dx$",
+    "$\\frac{f(x)}{x}$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "The derivative is the slope between two points that slide closer and closer together, until the secant line becomes the tangent line.",
+   "simple_hint": "Slope = rise / run, then shrink the run to zero.",
+   "misconceptions": {
+    "1": "Forgetting to divide by h (that is only the rise).",
+    "3": "Using an average ratio from the origin.",
+    "2": "Confusing differentiation with integration."
+   },
+   "concept_tag": "derivative_definition",
+   "keyterms": [
+    "derivative",
+    "limit",
+    "slope",
+    "tangent"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Slope of a tangent",
+    "latex": "f'(x) = \\lim_{h\\to 0} \\frac{f(x+h)-f(x)}{h}",
+    "highlight_term": "\\lim_{h\\to 0}",
+    "note": "Secant slope → tangent slope as h → 0.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-lim-4",
+   "subject": "calculus",
+   "topic": "Limits & Rates of Change",
+   "subtopic": "Average vs Instantaneous Rate",
+   "difficulty": "easy",
+   "prompt": "A car travels 120 km in 2 hours. Its speedometer reads 80 km/h at one moment. The 80 km/h value is:",
+   "options": [
+    "The total distance",
+    "The instantaneous speed",
+    "The average speed",
+    "The acceleration"
+   ],
+   "correct_option": 1,
+   "explanation_simple": "Average speed is total distance ÷ total time (60 km/h here). The speedometer shows what is happening right now — the instantaneous rate, which is a derivative.",
+   "simple_hint": "Which one is a snapshot and which one is the whole trip?",
+   "misconceptions": {
+    "2": "Mixing the trip average with the speedometer reading.",
+    "0": "Confusing a rate with an amount.",
+    "3": "Confusing speed with change of speed."
+   },
+   "concept_tag": "instantaneous_rate",
+   "keyterms": [
+    "instantaneous rate",
+    "average rate",
+    "derivative",
+    "velocity"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Average vs instantaneous",
+    "latex": "v_{avg} = \\frac{120}{2} = 60,\\quad v(t) = \\frac{dx}{dt}",
+    "highlight_term": "\\frac{dx}{dt}",
+    "note": "Speedometer = derivative.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-deriv-4",
+   "subject": "calculus",
+   "topic": "Derivatives & Integrals",
+   "subtopic": "Chain Rule",
+   "difficulty": "medium",
+   "prompt": "What is $\\dfrac{d}{dx}\\,\\sin(2x)$?",
+   "options": [
+    "$2\\cos(2x)$",
+    "$-2\\cos(2x)$",
+    "$\\cos(2x)$",
+    "$\\sin(2)$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Chain rule: differentiate the outside (sin → cos), then multiply by the derivative of the inside (2x → 2). The inside is turning twice as fast.",
+   "simple_hint": "Outside derivative × inside derivative.",
+   "misconceptions": {
+    "2": "Forgetting to multiply by the inner derivative.",
+    "1": "Adding a minus sign that belongs to the derivative of cos.",
+    "3": "Treating x as a constant."
+   },
+   "concept_tag": "chain_rule",
+   "keyterms": [
+    "chain rule",
+    "derivative",
+    "sine",
+    "cosine"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Chain rule",
+    "latex": "\\frac{d}{dx}\\sin(2x) = \\cos(2x)\\cdot 2",
+    "highlight_term": "\\cdot 2",
+    "note": "Outer × inner.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-kin-1",
+   "subject": "calculus",
+   "topic": "Kinematics & Motion",
+   "subtopic": "Uniform Acceleration",
+   "difficulty": "easy",
+   "prompt": "A body starts from rest and accelerates at $2\\,m/s^2$ for $5\\,s$. How far does it travel?",
+   "options": [
+    "$25\\,m$",
+    "$5\\,m$",
+    "$50\\,m$",
+    "$10\\,m$"
+   ],
+   "correct_option": 0,
+   "explanation_simple": "Starting from rest, distance = ½ a t² = ½ × 2 × 25 = 25 m. Speed grows steadily, so you cover more each second.",
+   "simple_hint": "Use s = ut + ½at² with u = 0.",
+   "misconceptions": {
+    "3": "Using a·t (that is the final speed, not distance).",
+    "2": "Forgetting the ½ in ½at².",
+    "1": "Using t alone."
+   },
+   "concept_tag": "suvat",
+   "keyterms": [
+    "acceleration",
+    "displacement",
+    "equations of motion",
+    "kinematics"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Distance from rest",
+    "latex": "s = \\tfrac12 a t^2 = \\tfrac12 \\cdot 2 \\cdot 5^2 = 25\\,m",
+    "highlight_term": "\\tfrac12 a t^2",
+    "note": "Area under a straight v–t line.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-kin-2",
+   "subject": "calculus",
+   "topic": "Kinematics & Motion",
+   "subtopic": "Projectile Range",
+   "difficulty": "medium",
+   "prompt": "Why does a projectile launched at $45^\\circ$ (no air resistance) travel the farthest horizontally?",
+   "options": [
+    "Because time of flight is minimum",
+    "Because $\\sin(2\\theta)$ becomes $0$",
+    "Because $\\sin(2\\theta)$ becomes $1$",
+    "Because $\\cos\\theta$ becomes $0$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Range R = u² sin(2θ)/g. At 45°, 2θ = 90° and sin 90° = 1, its biggest value. It's the best balance between going up (time in air) and going forward.",
+   "simple_hint": "Find the angle that maximizes sin(2θ).",
+   "misconceptions": {
+    "1": "Mixing up the maximum and the zero of sine.",
+    "3": "Using cos θ = 0, which means a vertical launch with zero range.",
+    "0": "Thinking shorter flight time means longer range."
+   },
+   "concept_tag": "projectile_range",
+   "keyterms": [
+    "projectile",
+    "range",
+    "sin 2θ",
+    "kinematics"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Range formula",
+    "latex": "R = \\frac{u^2 \\sin 2\\theta}{g},\\; \\sin 90^\\circ = 1",
+    "highlight_term": "\\sin 2\\theta",
+    "note": "Balance between height and forward speed.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-kin-3",
+   "subject": "calculus",
+   "topic": "Kinematics & Motion",
+   "subtopic": "Uniform Deceleration",
+   "difficulty": "easy",
+   "prompt": "A car slows uniformly from $20\\,m/s$ to rest in $5\\,s$. How far does it travel while braking?",
+   "options": [
+    "$25\\,m$",
+    "$100\\,m$",
+    "$4\\,m$",
+    "$50\\,m$"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "With steady braking, the average speed is halfway: (20 + 0)/2 = 10 m/s. Distance = 10 × 5 = 50 m.",
+   "simple_hint": "Average velocity = (u + v)/2 for uniform acceleration.",
+   "misconceptions": {
+    "1": "Using the initial speed for the whole time.",
+    "0": "Halving the answer twice.",
+    "2": "Computing the deceleration instead of the distance."
+   },
+   "concept_tag": "average_velocity",
+   "keyterms": [
+    "deceleration",
+    "average velocity",
+    "kinematics"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "Braking: area under v–t",
+    "plot_kind": "area",
+    "series": [
+     {
+      "name": "v(t)",
+      "points": [
+       {
+        "x": 0,
+        "y": 20
+       },
+       {
+        "x": 5,
+        "y": 0
+       }
+      ]
+     }
+    ],
+    "x_label": "time (s)",
+    "y_label": "velocity (m/s)",
+    "params": {
+     "area": "50 m"
+    },
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-kin-4",
+   "subject": "calculus",
+   "topic": "Kinematics & Motion",
+   "subtopic": "Reading v–t Graphs",
+   "difficulty": "easy",
+   "prompt": "A velocity–time graph is a straight line with positive slope. The motion is:",
+   "options": [
+    "At rest",
+    "Uniformly decelerated",
+    "Uniform velocity",
+    "Uniformly accelerated"
+   ],
+   "correct_option": 3,
+   "explanation_simple": "The slope of a v–t graph is acceleration. A straight line means the slope never changes, and a positive slope means speeding up steadily.",
+   "simple_hint": "Slope of v–t = acceleration.",
+   "misconceptions": {
+    "0": "Confusing a v–t graph with an x–t graph.",
+    "2": "Thinking a straight line always means constant velocity.",
+    "1": "Misreading the sign of the slope."
+   },
+   "concept_tag": "vt_slope",
+   "keyterms": [
+    "velocity-time graph",
+    "acceleration",
+    "slope",
+    "kinematics"
+   ],
+   "whiteboard_card": {
+    "card_type": "mini_plot",
+    "title": "Straight v–t line = constant a",
+    "plot_kind": "line",
+    "series": [
+     {
+      "name": "v(t)",
+      "points": [
+       {
+        "x": 0,
+        "y": 0
+       },
+       {
+        "x": 2,
+        "y": 4
+       },
+       {
+        "x": 4,
+        "y": 8
+       }
+      ]
+     }
+    ],
+    "x_label": "time (s)",
+    "y_label": "velocity (m/s)",
+    "params": {
+     "slope": "a = 2 m/s²"
+    },
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  },
+  {
+   "id": "cal-kin-5",
+   "subject": "calculus",
+   "topic": "Kinematics & Motion",
+   "subtopic": "Velocity from Acceleration",
+   "difficulty": "hard",
+   "prompt": "A particle starts from rest with acceleration $a(t) = 2t$. What is its velocity at $t = 3\\,s$?",
+   "options": [
+    "$3\\,m/s$",
+    "$18\\,m/s$",
+    "$9\\,m/s$",
+    "$6\\,m/s$"
+   ],
+   "correct_option": 2,
+   "explanation_simple": "Velocity is the running total (integral) of acceleration: v = ∫2t dt = t². At t = 3, v = 9 m/s. Acceleration is changing, so v = a·t doesn't work.",
+   "simple_hint": "Integrate a(t) from 0 to 3.",
+   "misconceptions": {
+    "3": "Using the acceleration value a(3) = 6 as if it were the velocity.",
+    "0": "Using t itself.",
+    "1": "Using a(3) × t = 6 × 3 (only valid for constant acceleration)."
+   },
+   "concept_tag": "integrate_acceleration",
+   "keyterms": [
+    "integral",
+    "acceleration",
+    "velocity",
+    "kinematics"
+   ],
+   "whiteboard_card": {
+    "card_type": "formula_card",
+    "title": "Velocity = ∫ acceleration",
+    "latex": "v(3) = \\int_0^3 2t\\,dt = t^2\\Big|_0^3 = 9",
+    "highlight_term": "\\int_0^3 2t\\,dt",
+    "note": "Changing a → integrate, don't multiply.",
+    "follow_ups": [
+     "Explain with an everyday analogy",
+     "Quiz me with 1 question"
+    ]
+   }
+  }
+ ]
+}

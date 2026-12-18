@@ -143,6 +143,11 @@ export function Hero({ onStart, onDemo }: Props) {
             </motion.span>
           ))}
         </div>
+
+        <motion.p {...rise(0.72)} className="mt-3 inline-flex items-center gap-2 text-[13px] text-oat/60">
+          <span className="h-1.5 w-1.5 rounded-full bg-tomato-400" aria-hidden />
+          New: adaptive test → weak topics re-explained in simple words by the voice tutor
+        </motion.p>
       </div>
 
       {/* story caption + scroll cue */}

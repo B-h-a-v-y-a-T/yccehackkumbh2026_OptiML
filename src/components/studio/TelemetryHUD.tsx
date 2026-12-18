@@ -159,6 +159,47 @@ export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms }: Props
           </div>
         </Section>
 
+        <Section title="Syllabus Guardrail" right={
+          state.guardrail ? (
+            <span
+              className={cn(
+                'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ring-1 ring-inset',
+                state.guardrail.decision === 'OUT_OF_CONTEXT'
+                  ? 'bg-rose/10 text-rose ring-rose/30'
+                  : state.guardrail.decision === 'BORDERLINE'
+                    ? 'bg-tomato/10 text-tomato-600 ring-tomato/30 dark:text-tomato-400'
+                    : 'bg-dusk/10 text-dusk-600 ring-dusk/30 dark:text-dusk-300',
+              )}
+            >
+              {state.guardrail.decision === 'OUT_OF_CONTEXT'
+                ? 'OUT OF CONTEXT • BLOCKED'
+                : state.guardrail.decision === 'ALLOW_CONTROL'
+                  ? 'CONTROL ALLOWLIST'
+                  : state.guardrail.decision === 'BORDERLINE'
+                    ? 'BORDERLINE'
+                    : 'IN-SYLLABUS'}
+            </span>
+          ) : (
+            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] text-muted ring-1 ring-inset ring-ink/10">READY</span>
+          )
+        }>
+          {state.guardrail ? (
+            <div className="space-y-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-ink">{state.guardrail.source}</span>
+                <span className="shrink-0 text-muted">
+                  sim <b className="text-ink">{state.guardrail.score.toFixed(2)}</b> · <b className="text-ink">{state.guardrail.latencyMs.toFixed(1)} ms</b>
+                </span>
+              </div>
+              {state.guardrail.query && (
+                <p className="truncate text-[10.5px] text-muted">“{state.guardrail.query}”</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted">NCERT + ExamBench FAISS index armed (&lt; 30 ms)</p>
+          )}
+        </Section>
+
         <Section title="Dynamic keyterms">
           <label className="flex cursor-pointer items-center justify-between">
             <span>Keyterms: <b className={keytermsEnabled ? 'text-dusk-600 dark:text-dusk-300' : 'text-tomato-600'}>{keytermsEnabled ? 'ON' : 'OFF'}</b></span>

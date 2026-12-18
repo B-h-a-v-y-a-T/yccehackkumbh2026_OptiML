@@ -14,7 +14,17 @@
 import { RTVIEvent } from '@pipecat-ai/client-js';
 import { usePipecatClient, useRTVIClientEvent } from '@pipecat-ai/client-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { StemCard, StemRoutedMessage, TeachingPersonality } from '../types/rtvi';
+import type { GuardrailDecision, StemCard, StemRoutedMessage, TeachingPersonality } from '../types/rtvi';
+
+export interface GuardrailState {
+  turnId: number;
+  decision: GuardrailDecision;
+  score: number;
+  source: string;
+  latencyMs: number;
+  query: string;
+  dismissed: boolean;
+}
 
 export interface LectureNotes {
   turnId: number;
@@ -44,6 +54,7 @@ export interface StemBrainState {
   /** Follow-up the student picked from the current card, if any. */
   suggestedFollowUp: string | null;
   notice: StemNotice | null;
+  guardrail: GuardrailState | null;
 }
 
 export interface StemBrainLogEntry {
@@ -65,10 +76,12 @@ export const initialStemBrainState: StemBrainState = {
   notesVersion: 0,
   suggestedFollowUp: null,
   notice: null,
+  guardrail: null,
 };
 
 const PERSONALITIES: ReadonlySet<string> = new Set<TeachingPersonality>(['intuition', 'analogy', 'exam_shortcut', 'beginner', 'professor']);
 const CARD_TYPES: ReadonlySet<string> = new Set(['formula_card', 'code_highlight', 'mini_plot', 'recovery_prompt']);
+const GUARDRAIL_DECISIONS: ReadonlySet<string> = new Set(['IN_CONTEXT', 'BORDERLINE', 'OUT_OF_CONTEXT', 'ALLOW_CONTROL']);
 const CARD_TIMEOUT_MS = 10_000;
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
@@ -143,6 +156,14 @@ export function parseStemBrainMessage(raw: unknown): StemRoutedMessage | null {
         : null;
     case 'lecture_notes':
       return typeof p.markdown === 'string' ? (p as unknown as StemRoutedMessage) : null;
+    case 'guardrail_update':
+      return typeof p.decision === 'string' &&
+        GUARDRAIL_DECISIONS.has(p.decision) &&
+        typeof p.score === 'number' &&
+        typeof p.source === 'string' &&
+        typeof p.latency_ms === 'number'
+        ? (p as unknown as StemRoutedMessage)
+        : null;
     default:
       return null;
   }
@@ -172,6 +193,7 @@ export interface StemBrainEvents {
   chooseFollowUp: (text: string) => void;
   notify: (text: string, tone?: StemNotice['tone']) => void;
   dismissNotice: () => void;
+  dismissGuardrail: () => void;
   reset: () => void;
   /** True when a PipecatClientProvider is mounted above this hook. */
   liveAvailable: boolean;
@@ -236,6 +258,28 @@ export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemB
           }));
           log(msg.turn_id, `✎ lecture_notes (${msg.markdown.length} chars)`);
           break;
+        case 'guardrail_update':
+          setState((s) => ({
+            ...s,
+            cardLoading: msg.decision === 'OUT_OF_CONTEXT' ? false : s.cardLoading,
+            guardrail: {
+              turnId: msg.turn_id,
+              decision: msg.decision,
+              score: msg.score,
+              source: msg.source,
+              latencyMs: msg.latency_ms,
+              query: msg.query ?? '',
+              dismissed: false,
+            },
+          }));
+          log(
+            msg.turn_id,
+            msg.decision === 'OUT_OF_CONTEXT'
+              ? `⊘ guardrail OUT_OF_CONTEXT (${msg.score.toFixed(2)}, ${msg.latency_ms.toFixed(1)} ms)`
+              : `✓ guardrail ${msg.decision} (${msg.score.toFixed(2)}, ${msg.latency_ms.toFixed(1)} ms · ${msg.source})`,
+            msg.decision === 'OUT_OF_CONTEXT',
+          );
+          break;
       }
       return true;
     },
@@ -275,6 +319,10 @@ export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemB
   );
 
   const dismissNotice = useCallback(() => setState((s) => ({ ...s, notice: null })), []);
+  const dismissGuardrail = useCallback(
+    () => setState((s) => (s.guardrail ? { ...s, guardrail: { ...s.guardrail, dismissed: true } } : s)),
+    [],
+  );
 
   const reset = useCallback(() => {
     latestTurnIdRef.current = 0;
@@ -297,9 +345,10 @@ export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemB
       chooseFollowUp,
       notify,
       dismissNotice,
+      dismissGuardrail,
       reset,
       liveAvailable: Boolean(client) || Boolean(sendFollowUp),
     }),
-    [state, handleStemBrainMessage, onUserStartedSpeaking, markCardPending, chooseFollowUp, notify, dismissNotice, reset, client, sendFollowUp],
+    [state, handleStemBrainMessage, onUserStartedSpeaking, markCardPending, chooseFollowUp, notify, dismissNotice, dismissGuardrail, reset, client, sendFollowUp],
   );
 }

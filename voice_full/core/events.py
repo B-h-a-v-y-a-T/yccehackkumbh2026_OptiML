@@ -19,7 +19,7 @@ VAD_SPEAKING = "SPEAKING"
 VAD_SILENT = "SILENT"
 VAD_BARGE_IN = "BARGE_IN"
 
-EVENT_TYPES = ("telemetry", "keyterms_update", "ui_morph", "flush_audio", "mode_update", "lecture_notes")
+EVENT_TYPES = ("telemetry", "keyterms_update", "ui_morph", "flush_audio", "mode_update", "lecture_notes", "guardrail_update")
 
 
 def now_ms() -> int:
@@ -91,3 +91,24 @@ def mode_update_event(turn_id: int, personality: str, socratic: bool) -> dict[st
 
 def lecture_notes_event(turn_id: int, markdown: str) -> dict[str, Any]:
     return {"type": "lecture_notes", "turn_id": turn_id, "ts_ms": now_ms(), "markdown": markdown}
+
+
+def guardrail_update_event(
+    *,
+    turn_id: int,
+    decision: str,
+    score: float,
+    source: str,
+    latency_ms: float,
+    query: str,
+) -> dict[str, Any]:
+    return {
+        "type": "guardrail_update",
+        "turn_id": turn_id,
+        "ts_ms": now_ms(),
+        "decision": decision,
+        "score": round(float(score), 3),
+        "source": source,
+        "latency_ms": round(float(latency_ms), 2),
+        "query": query,
+    }

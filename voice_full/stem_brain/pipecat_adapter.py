@@ -9,10 +9,13 @@ from typing import Any
 from stem_brain.controller import StemBrainController
 from stem_brain.keyterms import DEFAULT_HYBRID_PACK, normalize_and_cap_keyterms
 from stem_brain.prompts import STEM_TUTOR_SYSTEM_PROMPT
+from stem_brain.syllabus_guardrail import GuardrailResult, SyllabusGuardrail, get_syllabus_guardrail
 
 try:
     from pipecat.frames.frames import (
         Frame,
+        LLMMessagesAppendFrame,
+        TTSSpeakFrame,
         TranscriptionFrame,
         UserStartedSpeakingFrame,
     )
@@ -36,10 +39,24 @@ except ImportError:  # pragma: no cover - standalone fallback when pipecat-ai is
     class TranscriptionFrame(Frame):
         """Minimal TranscriptionFrame shim."""
 
-        def __init__(self, text: str, user_id: str = "student", timestamp: str = "") -> None:
+        def __init__(self, text: str, user_id: str = "student", timestamp: str = "", language: str = "en-IN") -> None:
             self.text = text
             self.user_id = user_id
             self.timestamp = timestamp
+            self.language = language
+
+    class TTSSpeakFrame(Frame):
+        """Minimal TTSSpeakFrame shim for direct TTS refusal without LLM."""
+
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    class LLMMessagesAppendFrame(Frame):
+        """Minimal LLMMessagesAppendFrame shim."""
+
+        def __init__(self, messages: list[dict[str, str]], run_llm: bool = True) -> None:
+            self.messages = messages
+            self.run_llm = run_llm
 
     class RTVIServerMessageFrame(Frame):
         """Minimal RTVIServerMessageFrame shim."""
@@ -74,25 +91,101 @@ def get_initial_keyterms() -> list[str]:
     return normalize_and_cap_keyterms(DEFAULT_HYBRID_PACK)
 
 
+_FALLBACK_SYLLABUS_INSTRUCTION = (
+    "\n\nSYLLABUS BOUNDARY: If a borderline query is unrelated to NCERT or ExamBench STEM academics, "
+    "reply concisely: \"This question is out of context, please ask relevant questions.\""
+)
+
+
 def create_stem_tutor_llm_settings() -> str:
-    """Return STEM_TUTOR_SYSTEM_PROMPT ready for Person 1's SarvamLLMService."""
-    return STEM_TUTOR_SYSTEM_PROMPT
+    """Return STEM_TUTOR_SYSTEM_PROMPT + syllabus safety instruction for SarvamLLMService."""
+    return STEM_TUTOR_SYSTEM_PROMPT + _FALLBACK_SYLLABUS_INSTRUCTION
+
+
+class SyllabusGuardrailProcessor(FrameProcessor):
+    """Standalone pre-LLM syllabus guardrail processor (< 30 ms).
+
+    Sits directly before the user context aggregator:
+      * OUT_OF_CONTEXT -> drops TranscriptionFrame (saves LLM TTFA), emits
+        `guardrail_update`, and pushes TTSSpeakFrame directly downstream.
+      * IN_CONTEXT / BORDERLINE -> emits `guardrail_update`, attaches grounded
+        snippet as a non-running context message (keeping system prompt static),
+        and forwards TranscriptionFrame.
+    """
+
+    def __init__(
+        self,
+        guardrail: SyllabusGuardrail | None = None,
+        controller: StemBrainController | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.guardrail = guardrail or get_syllabus_guardrail(preload=False)
+        self.controller = controller
+        self._turn_id = 0
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if not isinstance(frame, TranscriptionFrame):
+            await self.push_frame(frame, direction)
+            return
+
+        self._turn_id = self.controller.current_turn_id if self.controller else (self._turn_id + 1)
+        active_topic = self.controller.keyterm_manager.active_topic if self.controller else None
+        lang = str(getattr(frame, "language", None) or "en-IN")
+
+        res = await asyncio.to_thread(self.guardrail.evaluate, frame.text, active_topic, lang)
+        await self.push_frame(
+            RTVIServerMessageFrame(
+                data={
+                    "type": "guardrail_update",
+                    "turn_id": self._turn_id,
+                    "decision": res.decision,
+                    "score": res.score,
+                    "source": res.source,
+                    "latency_ms": res.latency_ms,
+                    "query": res.query,
+                }
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+
+        if res.decision == "OUT_OF_CONTEXT":
+            if self.controller is not None:
+                await self.controller._cancel_active_task()
+            await self.push_frame(TTSSpeakFrame(text=res.refusal_text), FrameDirection.DOWNSTREAM)
+            return
+
+        if res.decision in ("IN_CONTEXT", "BORDERLINE"):
+            note = res.grounded_context() if res.decision == "IN_CONTEXT" else (
+                "[Syllabus Check]: Borderline query; answer only if relevant to NCERT/ExamBench STEM academics, otherwise state it is out of context."
+            )
+            if note:
+                await self.push_frame(
+                    LLMMessagesAppendFrame(messages=[{"role": "system", "content": note}], run_llm=False),
+                    FrameDirection.DOWNSTREAM,
+                )
+
+        await self.push_frame(frame, direction)
 
 
 class StemSidecarProcessor(FrameProcessor):
-    """Non-blocking Pipecat FrameProcessor wrapping StemBrainController."""
+    """Non-blocking Pipecat FrameProcessor wrapping StemBrainController + SyllabusGuardrail."""
 
     def __init__(
         self,
         controller: StemBrainController | None = None,
         stt_service: Any = None,
+        guardrail: SyllabusGuardrail | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.controller = controller or StemBrainController()
         self.stt_service = stt_service
+        self.guardrail = guardrail
         self._is_user_speaking = False
         self._reconnect_task: asyncio.Task[None] | None = None
+        self.last_guardrail: GuardrailResult | None = None
 
     def get_initial_keyterms(self) -> list[str]:
         """Return initial 50-term hybrid STEM pack for SarvamRealtimeSTTService."""
@@ -128,6 +221,32 @@ class StemSidecarProcessor(FrameProcessor):
 
         if isinstance(frame, TranscriptionFrame):
             self._is_user_speaking = False
+            guard = self.guardrail
+            if guard is not None:
+                lang = str(getattr(frame, "language", None) or "en-IN")
+                res = await asyncio.to_thread(
+                    guard.evaluate,
+                    frame.text,
+                    self.controller.keyterm_manager.active_topic,
+                    lang,
+                )
+                self.last_guardrail = res
+                await self._emit_rtvi(
+                    {
+                        "type": "guardrail_update",
+                        "turn_id": self.controller.current_turn_id,
+                        "decision": res.decision,
+                        "score": res.score,
+                        "source": res.source,
+                        "latency_ms": res.latency_ms,
+                        "query": res.query,
+                    }
+                )
+                if res.decision == "OUT_OF_CONTEXT":
+                    await self.controller._cancel_active_task()
+                    await self.push_frame(TTSSpeakFrame(text=res.refusal_text), FrameDirection.DOWNSTREAM)
+                    return
+
             # Forward TranscriptionFrame immediately (0 ms added delay to LLM).
             await self.push_frame(frame, direction)
             asyncio.create_task(

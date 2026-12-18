@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
-import { Code2, LineChart, Loader2, Sigma, Waves } from 'lucide-react';
+import { BookOpenCheck, Code2, LineChart, Loader2, ShieldAlert, Sigma, Waves, X } from 'lucide-react';
 import type { StemCard } from '../../types/rtvi';
+import type { GuardrailState } from '../../hooks/useStemBrainEvents';
 import type { StarterId } from '../../hooks/useMockVoiceSession';
 import { CardView } from '../cards/CardView';
 
@@ -16,6 +17,8 @@ interface Props {
   cardLoading?: boolean;
   onFollowUp?: (text: string) => void;
   selectedFollowUp?: string | null;
+  guardrail?: GuardrailState | null;
+  onDismissGuardrail?: () => void;
 }
 
 const STARTERS: Array<{ id: StarterId; label: string }> = [
@@ -89,14 +92,55 @@ class CardErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter, cardLoading, onFollowUp, selectedFollowUp }: Props) {
+export function CompanionCanvas({
+  card,
+  cardVersion,
+  onRecoveryChoose,
+  onStarter,
+  cardLoading,
+  onFollowUp,
+  selectedFollowUp,
+  guardrail,
+  onDismissGuardrail,
+}: Props) {
+  const showBlockedBanner = guardrail?.decision === 'OUT_OF_CONTEXT' && !guardrail.dismissed;
+  const showCitation = Boolean(card && guardrail?.decision === 'IN_CONTEXT' && guardrail.source);
   return (
     <div className="relative h-full min-h-0 overflow-hidden rounded-[22px] border bg-panel p-[clamp(16px,2.2vw,28px)] shadow-card">
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-dots opacity-60 [mask-image:radial-gradient(80%_70%_at_50%_50%,transparent_40%,#000)]" />
+      <AnimatePresence>
+        {showBlockedBanner && (
+          <motion.div
+            key={`ooc-${guardrail?.turnId}`}
+            role="status"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="relative z-20 mb-3 flex items-center justify-between gap-3 rounded-xl border border-rose/35 bg-rose/10 px-3.5 py-2 text-[12.5px] text-rose"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldAlert size={15} className="shrink-0" />
+              <span className="truncate font-medium">
+                Out-of-context question detected — please ask a relevant NCERT / STEM question
+              </span>
+            </div>
+            {onDismissGuardrail && (
+              <button
+                type="button"
+                aria-label="Dismiss out-of-context notice"
+                onClick={onDismissGuardrail}
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-full hover:bg-rose/15"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AnimatePresence mode="wait">
         <motion.div
           key={card ? `${card.card_type}-${cardVersion}` : 'empty'}
-          className="relative h-full"
+          className={showBlockedBanner ? 'relative h-[calc(100%-46px)]' : 'relative h-full'}
           initial={{ opacity: 0, y: 14, scale: 0.985, filter: 'blur(6px)' }}
           animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
           exit={{ opacity: 0, y: -10, scale: 0.99, filter: 'blur(6px)' }}
@@ -111,6 +155,12 @@ export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter
           )}
         </motion.div>
       </AnimatePresence>
+      {showCitation && (
+        <div className="pointer-events-none absolute bottom-3 right-4 z-10 inline-flex max-w-[60%] items-center gap-1.5 rounded-full border bg-canvas/80 px-2.5 py-1 font-mono text-[10px] text-muted backdrop-blur">
+          <BookOpenCheck size={11} className="shrink-0 text-dusk" />
+          <span className="truncate">Source: {guardrail?.source}</span>
+        </div>
+      )}
       <AnimatePresence>
         {cardLoading && (
           <motion.div

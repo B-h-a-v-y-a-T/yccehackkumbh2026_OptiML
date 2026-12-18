@@ -4,3 +4,8 @@ __pycache__/
 models/
 logs/
 *.pyc
+
+# learning_db SQLite (recreated + seeded on start)
+learning_db/*.db
+learning_db/*.db-wal
+learning_db/*.db-shm

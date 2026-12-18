@@ -2,7 +2,6 @@ import { motion } from 'framer-motion';
 import { useCallback, useEffect, useState } from 'react';
 import { LandingPage } from './components/landing/LandingPage';
 import { StudioPage } from './components/studio/StudioPage';
-import { useTheme } from './lib/theme';
 
 type View = 'landing' | 'studio';
 
@@ -12,12 +11,7 @@ export default function App() {
   const [view, setView] = useState<View>(viewFromHash);
   const [demo, setDemo] = useState(false);
   const [sessionKey, setSessionKey] = useState(0);
-  const { setTheme, userChose } = useTheme();
-
-  // Projector-friendly default: Studio dark, Landing light — until the user picks.
-  useEffect(() => {
-    if (!userChose) setTheme(view === 'studio' ? 'dark' : 'light');
-  }, [view, userChose, setTheme]);
+  // Light is the default on every page; only the header toggle switches to dark (and is remembered).
 
   useEffect(() => {
     const onHash = () => setView(viewFromHash());

@@ -13,9 +13,21 @@ interface ThemeCtx {
 
 const Ctx = createContext<ThemeCtx | null>(null);
 
+const THEME_KEY = 'stemina.theme';
+
+function readSaved(): Theme | null {
+  try {
+    const t = window.localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' ? t : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>('light');
-  const [userChose, setUserChose] = useState(false);
+  // Light by default; a theme the user picked with the toggle is remembered across visits.
+  const [theme, setThemeState] = useState<Theme>(() => readSaved() ?? 'light');
+  const [userChose, setUserChose] = useState(() => readSaved() !== null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -25,7 +37,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const toggle = useCallback(() => {
     setUserChose(true);
-    setThemeState((t) => (t === 'dark' ? 'light' : 'dark'));
+    setThemeState((t) => {
+      const next = t === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem(THEME_KEY, next);
+      } catch {
+        /* storage disabled */
+      }
+      return next;
+    });
   }, []);
 
   const value = useMemo(() => ({ theme, toggle, setTheme: setThemeState, userChose }), [theme, toggle, userChose]);

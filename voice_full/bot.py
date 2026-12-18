@@ -67,6 +67,23 @@ async def edi_test_client():
     return FileResponse(HERE / "test_client.html")
 
 
+try:
+    from learning_db.learning_routes import mount_learning_routes
+
+    mount_learning_routes(app)
+    logger.info("Adaptive learning_db mounted at /api/learning")
+except Exception as _learn_exc:
+    logger.warning(f"learning_db routes not mounted: {_learn_exc}")
+
+try:
+    from stem_brain.syllabus_guardrail import get_syllabus_guardrail
+
+    get_syllabus_guardrail(preload=True)
+    logger.info("NCERT + ExamBench syllabus guardrail preloaded")
+except Exception as _guard_exc:
+    logger.warning(f"syllabus guardrail preload skipped: {_guard_exc}")
+
+
 def build_spotter():
     try:
         from core.wake_engine import SherpaKeywordSpotter
@@ -265,6 +282,34 @@ async def run_bot(transport, runner_args: RunnerArguments):
             await guard.inject_text_turn(text)
 
     gate.on_follow_up = on_follow_up
+
+    async def remediation_keyterms(terms: list[str], topic: str) -> list[str]:
+        # apply_remediation_context passes (terms, topic); the STT updater takes (terms).
+        applied = await update_keyterms(terms)
+        session.set_active_keyterms(applied)
+        await session.emit(events.keyterms_update_event(session.turn_id, topic, applied))
+        return applied
+
+    async def on_apply_remediation(payload: dict, speak_first: bool):
+        # Test Mode -> "Explain in simple words". One-off: no DB access here, and the
+        # per-turn path only reads the static rule the bridge keeps in memory.
+        applied = await brain.apply_remediation_context(
+            payload, update_keyterms_fn=remediation_keyterms, emit_event_fn=session.emit
+        )
+        logger.info(f"apply_remediation topic={applied['topic']!r} personality={applied['personality']} socratic={applied['socratic']}")
+        starter = str(payload.get("starter_prompt") or "").strip()
+        if speak_first and starter:
+            await on_follow_up(starter[:500])
+
+    async def on_clear_remediation():
+        if brain.remediation_active:
+            logger.info(f"clear_remediation topic={brain.remediation_topic!r}")
+        ev = brain.clear_remediation_context()
+        if ev is not None:
+            await session.emit(ev)
+
+    gate.on_apply_remediation = on_apply_remediation
+    gate.on_clear_remediation = on_clear_remediation
 
     @worker.rtvi.event_handler("on_client_message")
     async def _on_client_message(rtvi, msg):

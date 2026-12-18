@@ -109,8 +109,25 @@ export interface LectureNotesMessage {
   markdown: string;
 }
 
+export type GuardrailDecision = 'IN_CONTEXT' | 'BORDERLINE' | 'OUT_OF_CONTEXT' | 'ALLOW_CONTROL';
+
+export interface GuardrailUpdateMessage {
+  type: 'guardrail_update';
+  turn_id: number;
+  decision: GuardrailDecision;
+  score: number;
+  source: string;
+  latency_ms: number;
+  query: string;
+}
+
 /** Everything Person 2's `stem_brain/` pushes to the client over RTVI `server-message`. */
-export type StemBrainServerMessage = KeytermsUpdateMessage | StemBrainUiMorphMessage | ModeUpdateMessage | LectureNotesMessage;
+export type StemBrainServerMessage =
+  | KeytermsUpdateMessage
+  | StemBrainUiMorphMessage
+  | ModeUpdateMessage
+  | LectureNotesMessage
+  | GuardrailUpdateMessage;
 export type StemBrainMessageType = StemBrainServerMessage['type'];
 
 // ─── UI-only card (demo noisy-room recovery; not part of Person 2's contract) ─
@@ -160,7 +177,7 @@ export interface TelemetryMessage {
 }
 
 /** Messages routed through `handleStemBrainMessage` (Person 2 + the mock's recovery card). */
-export type StemRoutedMessage = KeytermsUpdateMessage | UiMorphMessage | ModeUpdateMessage | LectureNotesMessage;
+export type StemRoutedMessage = KeytermsUpdateMessage | UiMorphMessage | ModeUpdateMessage | LectureNotesMessage | GuardrailUpdateMessage;
 
 export type VaniServerMessage = TelemetryMessage | StemRoutedMessage;
 
@@ -194,7 +211,13 @@ export type CoreServerMessage = TelemetryMessage | RtviBotEvent;
 /** Everything the transport may deliver to the client. */
 export type ServerMessage = VaniServerMessage | RtviBotEvent;
 
-const STEM_TYPES: ReadonlySet<string> = new Set<StemBrainMessageType>(['keyterms_update', 'ui_morph', 'mode_update', 'lecture_notes']);
+const STEM_TYPES: ReadonlySet<string> = new Set<StemBrainMessageType>([
+  'keyterms_update',
+  'ui_morph',
+  'mode_update',
+  'lecture_notes',
+  'guardrail_update',
+]);
 
 export function isStemRouted(msg: ServerMessage): msg is StemRoutedMessage {
   return STEM_TYPES.has(msg.type);

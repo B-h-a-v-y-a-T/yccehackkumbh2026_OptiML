@@ -24,11 +24,13 @@ keyterm reconnect path. The bridge drives the same controller instead.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import os
 from typing import Any, Awaitable, Callable
 
+from loguru import logger
 import config
 from core import events
 from stem_brain.controller import _NOTES_TRIGGERS, StemBrainController
@@ -41,6 +43,7 @@ from stem_brain.prompts import (
     detect_mode_command,
     sanitize_for_tts,
 )
+from stem_brain.syllabus_guardrail import GuardrailResult, get_syllabus_guardrail
 from stem_brain.visual_sidecar import VisualSidecar
 
 UpdateKeytermsFn = Callable[[list[str], str], Awaitable[list[str]]]
@@ -74,7 +77,11 @@ def get_system_prompt() -> str:
         _P2_LANGUAGE_RULE,
         "2. Answer in the language named by the [Reply language] tag (see LANGUAGE above).",
     )
-    return _P1_HEADER + body
+    fallback_rule = (
+        "\n\nSYLLABUS BOUNDARY: If a borderline query is unrelated to NCERT or ExamBench STEM academics, "
+        "reply concisely: \"This question is out of context, please ask relevant questions.\""
+    )
+    return _P1_HEADER + body + fallback_rule
 
 
 def detect_topic(transcript: str) -> str | None:
@@ -103,6 +110,11 @@ async def tts_sanitize_transform(text: str, _text_type: Any = None) -> str:
     return cleaned + " " if cleaned and trailing else cleaned
 
 
+def _clip(value: Any, limit: int) -> str:
+    """str(value) trimmed to ``limit`` chars ("" for None)."""
+    return str(value).strip()[:limit] if value is not None else ""
+
+
 class StemBrainBridge:
     """One per voice session: wraps Person 2's StemBrainController."""
 
@@ -111,6 +123,99 @@ class StemBrainBridge:
         self.controller = controller or StemBrainController(
             visual_sidecar=VisualSidecar(llm_timeout_s=config.SIDECAR_CARD_LLM_TIMEOUT_S)
         )
+        self.remediation_rule: str = ""
+        self.remediation_topic: str | None = None
+        self.last_guardrail: GuardrailResult | None = None
+
+    async def evaluate_guardrail(self, text: str, detected_lang: str) -> GuardrailResult | None:
+        """Run the sub-30 ms local FAISS syllabus guardrail off the event loop."""
+        try:
+            guard = get_syllabus_guardrail(preload=False)
+            res = await asyncio.to_thread(
+                guard.evaluate,
+                text,
+                self.controller.keyterm_manager.active_topic,
+                detected_lang,
+            )
+            self.last_guardrail = res
+            return res
+        except Exception as exc:
+            logger.debug(f"syllabus guardrail skipped: {exc}")
+            self.last_guardrail = None
+            return None
+        self._pre_remediation_mode: tuple[str, bool] | None = None
+        self._pending_alert: dict[str, str] | None = None
+
+    @property
+    def remediation_active(self) -> bool:
+        return self.remediation_topic is not None
+
+    def clear_remediation_context(self) -> dict | None:
+        """Leave remediation: drop the rule and restore the teaching mode used before it.
+
+        Returns a mode_update event when the mode changed back, else None.
+        """
+        self.remediation_rule = ""
+        self.remediation_topic = None
+        self._pending_alert = None
+        prev, self._pre_remediation_mode = self._pre_remediation_mode, None
+        c = self.controller
+        if prev and prev != (c.personality, c.socratic):
+            c.personality, c.socratic = prev
+            return events.mode_update_event(self.session.turn_id, c.personality, c.socratic)
+        return None
+
+    async def apply_remediation_context(
+        self,
+        payload: dict[str, Any],
+        update_keyterms_fn: UpdateKeytermsFn | None = None,
+        emit_event_fn: EmitEventFn | None = None,
+    ) -> dict[str, Any]:
+        """Apply a learning_db remediation payload (Test Mode -> "Explain in simple words").
+
+        Runs once, from a client-message handler: it sets a static simplification rule
+        that turn_hints() appends to every turn (zero DB calls per turn), switches the
+        teaching mode, boosts the weak topic's keyterms and shows the misconception card.
+        The payload comes from the student's own browser, so every field is capped.
+        """
+        c = self.controller
+        topic = _clip(payload.get("topic"), 80) or "weak topic"
+        claimed = _clip(payload.get("claimed_misconception"), 240)
+        mode_cfg = payload.get("mode_update") if isinstance(payload.get("mode_update"), dict) else {}
+        personality = str(mode_cfg.get("personality") or "beginner")
+        if personality not in PERSONALITY_PROMPTS:
+            personality = "beginner"
+        socratic = bool(mode_cfg.get("socratic", True))
+
+        if self._pre_remediation_mode is None:
+            self._pre_remediation_mode = (c.personality, c.socratic)
+        c.personality = personality
+        c.socratic = socratic
+        self.remediation_topic = topic
+        self.remediation_rule = _clip(payload.get("tutor_instructions"), 900) or (
+            f"The student struggled with {topic}"
+            + (f" and had the misconception '{claimed}'" if claimed else "")
+            + ". Explain this from first principles in very simple Hinglish/regional-English using "
+            "everyday analogies, short 2-sentence chunks, and gentle Socratic check-ins."
+        )
+
+        turn_id = self.session.turn_id
+        if emit_event_fn is not None:
+            await emit_event_fn(events.mode_update_event(turn_id, personality, socratic))
+
+        kt_cfg = payload.get("keyterms_update") if isinstance(payload.get("keyterms_update"), dict) else {}
+        keyterms = [_clip(k, 60) for k in list(kt_cfg.get("keyterms") or [])[:20] if _clip(k, 60)]
+        kt_topic = _clip(kt_cfg.get("topic") or payload.get("subject"), 40) or "custom"
+        if keyterms and update_keyterms_fn is not None:
+            await update_keyterms_fn(keyterms, kt_topic)
+
+        card = (payload.get("ui_morph") or {}).get("card") if isinstance(payload.get("ui_morph"), dict) else None
+        alert = card.get("misconception_alert") if isinstance(card, dict) else None
+        self._pending_alert = alert if isinstance(alert, dict) else None
+        if isinstance(card, dict) and card.get("card_type") and emit_event_fn is not None:
+            await emit_event_fn(events.ui_morph_event(turn_id, card))
+
+        return {"topic": topic, "personality": personality, "socratic": socratic}
 
     # ------------------------------------------------------------ sync, voice path
     def apply_mode_command(self, turn_id: int, text: str) -> dict | None:
@@ -142,6 +247,17 @@ class StemBrainBridge:
             parts.append(f"Active topic: {topic.replace('_', ' ')}.")
         if wants_lecture_notes(user_text):
             parts.append("Lecture notes were just sent to the student's screen; confirm that in one short sentence.")
+        if self.remediation_rule:
+            parts.append(self.remediation_rule)
+        if self.last_guardrail is not None:
+            if self.last_guardrail.decision == "IN_CONTEXT":
+                ref = self.last_guardrail.grounded_context()
+                if ref:
+                    parts.append(ref)
+            elif self.last_guardrail.decision == "BORDERLINE":
+                parts.append(
+                    "Borderline query: answer only if it relates to NCERT or ExamBench STEM; otherwise reply that it is out of context."
+                )
         return f"[Tutor mode: {' '.join(parts)}]" if parts else ""
 
     # ------------------------------------------------------------ async sidecar
@@ -163,7 +279,12 @@ class StemBrainBridge:
             if kind == "keyterms_update":
                 await update_keyterms_fn(list(payload["keyterms"]), str(payload.get("topic", "custom")))
             elif kind == "ui_morph":
-                await emit_event_fn(events.ui_morph_event(turn_id, payload["card"]))
+                card = payload["card"]
+                if self._pending_alert and not card.get("misconception_alert"):
+                    # First card of a remediation keeps the student's test misconception on screen.
+                    card = {**card, "misconception_alert": self._pending_alert}
+                    self._pending_alert = None
+                await emit_event_fn(events.ui_morph_event(turn_id, card))
             elif kind == "mode_update":
                 await emit_event_fn(events.mode_update_event(turn_id, payload["personality"], payload["socratic"]))
             elif kind == "lecture_notes":
