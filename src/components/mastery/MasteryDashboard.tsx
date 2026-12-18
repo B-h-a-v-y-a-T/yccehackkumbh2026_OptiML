@@ -125,10 +125,6 @@ export function MasteryDashboard({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onLanguageChange && <LearningLanguagePicker language={language} onChange={onLanguageChange} />}
-          <span className="inline-flex items-center gap-2 rounded-full border bg-panel px-3 py-1.5 font-mono text-[11px] text-muted">
-            <span className={cn('h-2 w-2 rounded-full', backendMode === 'sqlite' ? 'bg-dusk' : 'bg-tomato')} />
-            {backendMode === 'sqlite' ? ui.sqliteLive : ui.offlineStore}
-          </span>
           {backendMode === 'local' && onResetDemo && (
             <button
               type="button"

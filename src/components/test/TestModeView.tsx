@@ -110,7 +110,7 @@ const BAR_STYLES = {
 
 export function TestModeView({
   profile,
-  backendMode,
+  backendMode: _backendMode,
   loading,
   initialLaunch,
   onConsumeLaunch,
@@ -299,10 +299,6 @@ export function TestModeView({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {onLanguageChange && <LearningLanguagePicker language={language} onChange={handleLangChange} />}
-                <span className="inline-flex items-center gap-2 rounded-full border bg-panel px-3 py-1.5 font-mono text-[11px] text-muted">
-                  <span className={cn('h-2 w-2 rounded-full', backendMode === 'sqlite' ? 'bg-dusk' : 'bg-tomato')} />
-                  {backendMode === 'sqlite' ? ui.sqliteLive : ui.offlineStore}
-                </span>
               </div>
             </div>
 
@@ -380,6 +376,46 @@ export function TestModeView({
               )}
             </div>
 
+            {/* Subject & Difficulty Controls */}
+            <div className="grid gap-4 rounded-2xl border bg-panel/80 p-5 md:grid-cols-2">
+              <div>
+                <p className="indic font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{ui.subjectFilter}</p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {(Object.keys(SUBJECT_LABELS) as LearningSubject[]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSubject(key)}
+                      className={cn(
+                        'indic rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition',
+                        subject === key ? 'border-ink bg-ink text-canvas' : 'bg-canvas/50 text-muted hover:text-ink',
+                      )}
+                    >
+                      {translateSubject(key, language)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="indic font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{ui.difficultyLabel}</p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {(['adaptive', 'easy', 'medium', 'hard'] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDifficulty(d)}
+                      className={cn(
+                        'indic rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition',
+                        difficulty === d ? 'border-tomato bg-tomato/15 text-tomato' : 'bg-canvas/50 text-muted hover:text-ink',
+                      )}
+                    >
+                      {translateDifficulty(d, language)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* Mode Cards */}
             <div className="grid gap-4 md:grid-cols-3">
               <button
@@ -429,46 +465,6 @@ export function TestModeView({
                   {weakTopics.length > 0 ? ui.verifyWeak : ui.run3Q} <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
                 </span>
               </button>
-            </div>
-
-            {/* Subject & Difficulty Controls */}
-            <div className="grid gap-4 rounded-2xl border bg-panel/80 p-5 md:grid-cols-2">
-              <div>
-                <p className="indic font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{ui.subjectFilter}</p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {(Object.keys(SUBJECT_LABELS) as LearningSubject[]).map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setSubject(key)}
-                      className={cn(
-                        'indic rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition',
-                        subject === key ? 'border-ink bg-ink text-canvas' : 'bg-canvas/50 text-muted hover:text-ink',
-                      )}
-                    >
-                      {translateSubject(key, language)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="indic font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{ui.difficultyLabel}</p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {(['adaptive', 'easy', 'medium', 'hard'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDifficulty(d)}
-                      className={cn(
-                        'indic rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition',
-                        difficulty === d ? 'border-tomato bg-tomato/15 text-tomato' : 'bg-canvas/50 text-muted hover:text-ink',
-                      )}
-                    >
-                      {translateDifficulty(d, language)}
-                    </button>
-                  ))}
-                </div>
-              </div>
             </div>
           </motion.div>
         )}
