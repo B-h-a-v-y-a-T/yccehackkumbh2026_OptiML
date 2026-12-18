@@ -1,6 +1,7 @@
+// Ported from B-h-a-v-y-a-T/yccehackkumbh2026_OptiML (main, commit 2e094c6).
 import { useEffect, useState } from 'react';
-import type { VoiceOrbEmotion, VoiceRingType } from 'voice-ring';
-import type { SpeakingSphereStyle, VoiceAgentMode } from '../types/voice';
+import type { OrbTheme, VoiceOrbEmotion, VoiceOrbProps, VoiceOrbType, VoiceRingType } from 'voice-ring';
+import type { SpeakingSphereStyle, VoiceAgentMode } from '../../types/voice';
 import { ListeningRing } from './ListeningRing';
 import { SpeakingSphere } from './SpeakingSphere';
 
@@ -20,7 +21,7 @@ export interface VoiceAgentOrbProps {
   /** Optional 0..1 level or getter for Speaking state */
   speakingLevel?: number | (() => number);
   /** Listening ring type ('ring' spectrum or 'mono' dual loop) */
-  ringType?: VoiceRingType;
+  ringType?: VoiceRingType | VoiceOrbType;
   /** Shared emotion accent across both animations */
   emotion?: VoiceOrbEmotion | null;
   /** Input sensitivity multiplier */
@@ -33,6 +34,11 @@ export interface VoiceAgentOrbProps {
   sphereStyle?: Partial<SpeakingSphereStyle>;
   /** Pause both animations */
   paused?: boolean;
+  /** Ring theme / ink tint / emotion colours, and sphere appearance (VaniSTEM additions). */
+  ringTheme?: OrbTheme;
+  ringColor?: string;
+  emotionColors?: VoiceOrbProps['emotionColors'];
+  sphereAppearance?: 'dark' | 'light';
   /** Live smoothed level callback (0..1) */
   onLevel?: (level: number) => void;
 }
@@ -58,6 +64,10 @@ export function VoiceAgentOrb({
   sphereStyle,
   paused = false,
   onLevel,
+  ringTheme = 'auto',
+  ringColor,
+  emotionColors,
+  sphereAppearance = 'dark',
 }: VoiceAgentOrbProps) {
   const isSpeaking = mode === 'speaking';
 
@@ -107,6 +117,9 @@ export function VoiceAgentOrb({
           hoverBend={hoverBend}
           paused={paused || ringPaused}
           onLevel={!isSpeaking ? onLevel : undefined}
+          theme={ringTheme}
+          color={ringColor}
+          emotionColors={emotionColors}
         />
       </div>
 
@@ -130,6 +143,7 @@ export function VoiceAgentOrb({
           sphereStyle={sphereStyle}
           paused={paused || spherePaused}
           onLevel={isSpeaking ? onLevel : undefined}
+          appearance={sphereAppearance}
         />
       </div>
     </div>

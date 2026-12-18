@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --canvas: 238 230 216;   /* #EEE6D8 Oat White (base) */
+    --panel: 247 242 233;    /* #F7F2E9 */
+    --sunken: 228 218 201;
+    --ink: 35 49 64;         /* #233140 deep slate (body ink) */
+    --muted: 104 116 130;
+    --line: #DACDB7;
+    --code-bg: #F3ECE0;
+  }
+  .dark {
+    --canvas: 18 20 25;      /* #121419 warm charcoal */
+    --panel: 26 29 36;       /* #1A1D24 */
+    --sunken: 21 24 30;
+    --ink: 238 230 216;      /* Oat White ink */
+    --muted: 150 152 160;
+    --line: rgba(255, 255, 255, 0.08);
+    --code-bg: #15181E;
+  }
+
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body {
+    @apply bg-canvas text-ink font-sans;
+    transition: background-color 300ms ease, color 300ms ease;
+  }
+  ::selection { background: rgba(224,64,40, 0.22); }
+  :focus-visible { outline: 2px solid #E04028; outline-offset: 2px; border-radius: 6px; }
+
+  /* Devanagari / Tamil glyphs sit optically smaller than Latin in Inter. */
+  .indic { font-family: Inter, Mukta, 'Noto Sans Devanagari', 'Noto Sans Tamil', sans-serif; line-height: 1.55; }
+}
+
+@layer utilities {
+  .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .text-balance { text-wrap: balance; }
+  .bg-dots {
+    background-image: radial-gradient(rgb(var(--ink) / 0.06) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  .mask-fade-x { mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+  .mask-fade-top { mask-image: linear-gradient(180deg, transparent, #000 28px); }
+}
+
+/* Voice agent orb cross-fade layers (ported from the OptiML voice animations) */
+.va-orb-layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform, filter;
+}
+
+/* Film grain for the hero film (shared by footage and in-shot type) */
+.film-grain {
+  pointer-events: none;
+  opacity: 0.14;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.2 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  animation: grain 0.9s steps(6) infinite;
+}
+@keyframes grain {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-3%, 2%); }
+  40% { transform: translate(2%, -3%); }
+  60% { transform: translate(-2%, -1%); }
+  80% { transform: translate(3%, 3%); }
+  100% { transform: translate(0, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .film-grain { animation: none; } }
+
+/* KaTeX spotlighted term */
+.vs-hl {
+  color: #E04028;
+  text-shadow: 0 0 18px rgba(224,64,40, 0.55);
+  border-radius: 6px;
+  padding: 0 0.08em;
+  background: linear-gradient(180deg, transparent 62%, rgba(224,64,40, 0.14) 62%);
+  animation: vs-glow 2.4s ease-in-out infinite;
+}
+.dark .vs-hl { color: #EA6A55; }
+@keyframes vs-glow {
+  0%, 100% { text-shadow: 0 0 10px rgba(224,64,40, 0.35); }
+  50% { text-shadow: 0 0 22px rgba(224,64,40, 0.75); }
+}
+.katex { font-size: 1.05em; }
+
+/* Recharts tweaks */
+.recharts-cartesian-grid line { stroke: var(--line); }
+.recharts-text { fill: rgb(var(--muted)); font-family: 'JetBrains Mono', monospace; font-size: 11px; }

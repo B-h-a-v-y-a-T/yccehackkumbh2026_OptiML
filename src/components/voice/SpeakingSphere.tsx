@@ -1,8 +1,13 @@
+/**
+ * Ported from B-h-a-v-y-a-T/yccehackkumbh2026_OptiML (main, commit 2e094c6) —
+ * "Add voice agent animations". Changes: VaniSTEM `vani` palette (default),
+ * import paths, TS 5.6 typed-array generics.
+ */
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { VoiceOrbEmotion } from 'voice-ring';
-import type { AudioMetrics, SpeakingPaletteId, SpeakingSphereStyle } from '../types/voice';
-import { demoSpeechMetrics, sampleAnalyserMetrics, sampleVoiceSpectrum } from '../utils/audio';
+import type { AudioMetrics, SpeakingPaletteId, SpeakingSphereStyle } from '../../types/voice';
+import { demoSpeechMetrics, sampleAnalyserMetrics, sampleVoiceSpectrum } from '../../lib/audio';
 
 interface SpherePaletteColors {
   blue: THREE.Color;
@@ -15,6 +20,26 @@ interface SpherePaletteColors {
 }
 
 const PALETTES: Record<SpeakingPaletteId, SpherePaletteColors> = {
+  // VaniSTEM brand: Tomato Red #E04028 rims & rays, Slate Blue #485E75 halo, Oat White highlights
+  // VaniSTEM light mode: deep slate + tomato pigments that read on Oat White
+  vaniLight: {
+    blue: new THREE.Color(0.28, 0.37, 0.46),
+    violet: new THREE.Color(0.36, 0.40, 0.52),
+    magenta: new THREE.Color(0.88, 0.25, 0.16),
+    cyan: new THREE.Color(0.55, 0.64, 0.73),
+    warmFlare: new THREE.Color(0.92, 0.34, 0.20),
+    streak: new THREE.Color(0.95, 0.30, 0.16),
+    echo: new THREE.Color(0.30, 0.42, 0.55),
+  },
+  vani: {
+    blue: new THREE.Color(0.30, 0.45, 0.78),
+    violet: new THREE.Color(0.52, 0.30, 0.52),
+    magenta: new THREE.Color(1.0, 0.30, 0.17),
+    cyan: new THREE.Color(0.96, 0.86, 0.70),
+    warmFlare: new THREE.Color(1.0, 0.34, 0.12),
+    streak: new THREE.Color(1.15, 0.32, 0.08),
+    echo: new THREE.Color(0.56, 0.70, 0.98),
+  },
   // Exact palette measured from the Dribbble screenshots
   aurora: {
     blue: new THREE.Color(0.08, 0.42, 1.0),
@@ -97,6 +122,10 @@ uniform vec3 uColStreak;
 uniform vec3 uColEcho;
 
 uniform sampler2D uSpokeTex;
+// 0 = original glow-on-black, 1 = VaniSTEM light mode (ink on oat paper)
+uniform float uLight;
+uniform vec3 uPaper;
+uniform vec3 uInk;
 
 varying vec2 vUv;
 
@@ -167,7 +196,7 @@ void main() {
   // Crisp bright outer glass hairline
   vec2 rfHair = ringField(p, offOuter, vec2(1.038, 1.004), -0.35 + t * 0.15, 1.008, 0.0058);
   float wHair = clamp(0.15 + 0.85 * cos(rfHair.y - (PI * 0.85 + t * 0.22)), 0.0, 1.0);
-  col += vec3(0.80, 0.88, 1.0) * (rfHair.x * wHair) * 0.78 * uGlassRim;
+  col += mix(vec3(0.80, 0.88, 1.0), uInk, uLight) * (rfHair.x * wHair) * 0.78 * uGlassRim;
 
   // 4. Dark shadow valley separating outer blue ring from inner pink torus
   float valley = exp(-((r - 0.955) * (r - 0.955)) / (2.0 * 0.019 * 0.019));
@@ -202,7 +231,7 @@ void main() {
     0.38 * sin(rShift * 2.7 + 0.4),
     0.14 * cos(rShift * 2.5 + 1.0) + 0.06
   ), 0.0, 1.0);
-  col += rainbow * (insideMask * iridArc) * 0.72 * uGlassRim;
+  col += rainbow * (insideMask * iridArc) * 0.72 * uGlassRim * (1.0 - uLight);
 
   // Double curved studio softbox specular bands inside the dome
   float dSpec = wrapAngle(theta - specDir);
@@ -250,13 +279,13 @@ void main() {
   float sharpFade = mix(1.0, 1.0 - blurArc * 0.85, isBaseOnly);
   float tileGlow = exp(-max(sdfSharp, 0.0) / 0.015) * inMask * mix(0.16, 0.42, isActive);
 
-  col += vec3(1.38, 1.30, 1.40) * (tileSharp * sharpFade);
+  col += mix(vec3(1.38, 1.30, 1.40), uInk * 1.6, uLight) * (tileSharp * sharpFade);
   col += mix(uColViolet, uColMagenta, 0.6) * tileGlow;
 
   // Defocused soft pink-white pills along the blurred half of the perimeter
   float sdfSoftPill = boxSdf(vec2(uTan, r - (rBase + 0.014)), vec2(0.022, 0.036), 0.010);
   float softPill = exp(-max(sdfSoftPill, 0.0) / 0.018) * blurArc * (1.0 - isActive);
-  col += vec3(0.90, 0.55, 0.98) * softPill * 0.62;
+  col += mix(vec3(0.90, 0.55, 0.98), uInk, uLight) * softPill * 0.62;
 
   // Outward Progressively-Blurred Electric Cobalt-Blue Echo Dots (k = 1..dotsOut)
   float outMask = step(0.5, kSlot) * step(kSlot, dotsOut + 0.5);
@@ -302,6 +331,20 @@ void main() {
   float interiorAlpha = 1.0 - smoothstep(0.88, 1.04, r);
   float alpha = clamp(max(interiorAlpha, lum * 1.85), 0.0, 1.0);
 
+  if (uLight > 0.5) {
+    // Light mode: glow becomes ink pigment laid on an oat-paper disc.
+    // crisp ink inside the bead, faint wash for the outer halo
+    float halo = 1.0 - smoothstep(0.98, 1.12, r);
+    float cov = smoothstep(0.06, 0.55, lum) * mix(0.35, 1.0, halo);
+    vec3 pigment = tone / max(lum, 0.001) * 0.72;
+    // soft paper shading toward the rim so the disc reads as a glass bead, not a hole
+    vec3 paper = uPaper * (1.0 - 0.06 * smoothstep(0.2, 0.86, r));
+    float aOut = interiorAlpha + (1.0 - interiorAlpha) * cov;
+    vec3 rgb = (paper * interiorAlpha * (1.0 - cov) + pigment * cov) / max(aOut, 0.001);
+    gl_FragColor = vec4(rgb, aOut);
+    return;
+  }
+
   gl_FragColor = vec4(tone, alpha);
 }
 `;
@@ -321,6 +364,8 @@ export interface SpeakingSphereProps {
   sensitivity?: number;
   /** Optional emotion color accent */
   emotion?: VoiceOrbEmotion | null;
+  /** `light` lays the sphere on an oat-paper disc with ink colours. */
+  appearance?: 'dark' | 'light';
   /** Visual & equalizer tuning knobs */
   sphereStyle?: Partial<SpeakingSphereStyle>;
   paused?: boolean;
@@ -329,7 +374,7 @@ export interface SpeakingSphereProps {
 }
 
 const DEFAULT_STYLE: SpeakingSphereStyle = {
-  palette: 'aurora',
+  palette: 'vani',
   turbulence: 1.05,
   glassRim: 1.15,
   coreGlow: 1.15,
@@ -367,6 +412,7 @@ export function SpeakingSphere({
   paused = false,
   onLevel,
   className,
+  appearance = 'dark',
 }: SpeakingSphereProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
@@ -383,6 +429,7 @@ export function SpeakingSphere({
     style: mergedStyle,
     paused,
     onLevel,
+    appearance,
   });
   liveRef.current = {
     active,
@@ -394,6 +441,7 @@ export function SpeakingSphere({
     style: mergedStyle,
     paused,
     onLevel,
+    appearance,
   };
 
   useEffect(() => {
@@ -461,6 +509,9 @@ export function SpeakingSphere({
         uColStreak: { value: initPal.streak.clone() },
         uColEcho: { value: initPal.echo.clone() },
         uSpokeTex: { value: spokeTex },
+        uLight: { value: liveRef.current.appearance === 'light' ? 1 : 0 },
+        uPaper: { value: new THREE.Color(0.969, 0.949, 0.914) },
+        uInk: { value: new THREE.Color(0.28, 0.37, 0.46) },
       },
     });
 
@@ -469,8 +520,8 @@ export function SpeakingSphere({
     scene.add(quad);
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    let freqBuffer: Uint8Array<ArrayBuffer> | null = null;
-    let timeBuffer: Float32Array<ArrayBuffer> | null = null;
+    let freqBuffer: Uint8Array | null = null;
+    let timeBuffer: Float32Array | null = null;
     const voiceBins = new Float32Array(SPEC_BINS);
     const spokeEnv = new Float32Array(SPOKE_COUNT);
 
@@ -596,6 +647,7 @@ export function SpeakingSphere({
 
       // Push uniforms
       const u = material.uniforms;
+      u.uLight.value = cur.appearance === 'light' ? 1 : 0;
       u.uTime.value = simTime;
       u.uLevel.value = smooth.level;
       u.uLow.value = smooth.low;
@@ -625,6 +677,10 @@ export function SpeakingSphere({
       material.dispose();
       spokeTex.dispose();
       renderer.dispose();
+      // Release the GL context now; browsers cap live contexts (~16) and the
+      // landing ↔ studio switch remounts several orbs.
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
     };
   }, [size]);
 

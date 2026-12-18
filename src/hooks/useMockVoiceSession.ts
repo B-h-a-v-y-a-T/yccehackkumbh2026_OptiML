@@ -1,0 +1,335 @@
+/**
+ * useMockVoiceSession — the single seam between UI and transport.
+ *
+ * Everything "live" in the Studio (orb, captions, morphing cards, keyterms,
+ * latency numbers, barge-in) is driven from here. Internally it plays scripted
+ * timelines that emit the exact `ServerMessage` shapes from `types/rtvi.ts`
+ * into the shared, pure `sessionReducer`.
+ *
+ * To go live: write `useVoiceSession` with the same return type
+ * (`VoiceSession`), connect a Pipecat/RTVI client, call
+ * `dispatch({ kind: 'server', msg })` from its server-message + bot-event
+ * callbacks, and drive `levelRef` from a WebAudio analyser. No UI changes.
+ */
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
+import { initialSessionState, sessionReducer } from '../lib/sessionReducer';
+import type { SessionState } from '../lib/sessionReducer';
+import type { ServerMessage } from '../types/rtvi';
+import { SCRIPTS } from '../data/stemContent';
+import type { TurnScript } from '../data/stemContent';
+
+export interface MicDevice {
+  id: string;
+  label: string;
+}
+
+export type StarterId = 'dsa' | 'circuits' | 'bigO';
+
+export interface VoiceSession {
+  state: SessionState;
+  /** 0‥1 audio level, updated every frame without re-rendering. */
+  levelRef: MutableRefObject<number>;
+  muted: boolean;
+  keytermsEnabled: boolean;
+  noiseFloorDb: number;
+  micDevices: MicDevice[];
+  selectedMicId: string;
+  controls: {
+    toggleMute: () => void;
+    endCall: () => void;
+    reconnect: () => void;
+    setKeytermsEnabled: (on: boolean) => void;
+    selectMic: (id: string) => void;
+    chooseRecoveryOption: (optionId: string) => void;
+    runStarter: (id: StarterId) => void;
+  };
+  simulator: {
+    hinglishDsaTurn: () => void;
+    bargeIn: () => void;
+    marathiCircuitsTurn: () => void;
+    noisyRecovery: () => void;
+    reset: () => void;
+    playDemo: () => void;
+  };
+}
+
+const MIC_DEVICES: MicDevice[] = [
+  { id: 'default', label: 'Default — MacBook Pro Microphone' },
+  { id: 'rode', label: 'RØDE NT-USB Mini' },
+  { id: 'aud', label: 'Auditorium Lapel (USB Audio)' },
+];
+
+const QUIET_FLOOR = -52;
+const NOISY_FLOOR = -31;
+
+const jitter = (base: number, spread: number) => Math.round(base + (Math.random() * 2 - 1) * spread);
+
+export function useMockVoiceSession(): VoiceSession {
+  const [state, dispatch] = useReducer(sessionReducer, initialSessionState, (s) => sessionReducer(s, { kind: 'reset' }));
+  const [muted, setMuted] = useState(false);
+  const [keytermsEnabled, setKeytermsEnabledState] = useState(true);
+  const [noiseFloorDb, setNoiseFloorDb] = useState(QUIET_FLOOR);
+  const [selectedMicId, setSelectedMicId] = useState(MIC_DEVICES[0].id);
+
+  const levelRef = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const keytermsRef = useRef(keytermsEnabled);
+  keytermsRef.current = keytermsEnabled;
+  const noiseRef = useRef(noiseFloorDb);
+  noiseRef.current = noiseFloorDb;
+
+  /** Mock "server" turn counter — mirrors what a backend would own. */
+  const serverTurn = useRef(0);
+  /** Pending timeline steps keyed by turn so a barge-in can cancel them. */
+  const timers = useRef(new Map<number, Set<number>>());
+  /** Timers that must survive cancellation (late network deliveries, demo script). */
+  const looseTimers = useRef(new Set<number>());
+
+  // ── transport helpers ─────────────────────────────────────────────────────
+  const emit = useCallback((msg: ServerMessage) => dispatch({ kind: 'server', msg }), []);
+
+  const at = useCallback((turn: number, delay: number, fn: () => void) => {
+    const id = window.setTimeout(() => {
+      timers.current.get(turn)?.delete(id);
+      fn();
+    }, delay);
+    if (!timers.current.has(turn)) timers.current.set(turn, new Set());
+    timers.current.get(turn)!.add(id);
+  }, []);
+
+  const later = useCallback((delay: number, fn: () => void) => {
+    const id = window.setTimeout(() => {
+      looseTimers.current.delete(id);
+      fn();
+    }, delay);
+    looseTimers.current.add(id);
+  }, []);
+
+  const cancelTurn = useCallback((turn: number) => {
+    timers.current.get(turn)?.forEach((id) => window.clearTimeout(id));
+    timers.current.delete(turn);
+  }, []);
+
+  const cancelAll = useCallback(() => {
+    timers.current.forEach((set) => set.forEach((id) => window.clearTimeout(id)));
+    timers.current.clear();
+    looseTimers.current.forEach((id) => window.clearTimeout(id));
+    looseTimers.current.clear();
+  }, []);
+
+  useEffect(() => cancelAll, [cancelAll]);
+
+  // ── scripted turn timeline ────────────────────────────────────────────────
+  /**
+   * Plays one student→tutor exchange as a sequence of contract messages.
+   * `userAlreadySpeaking` skips the initial VAD SPEAKING edge (barge-in case).
+   */
+  const playTurn = useCallback(
+    (script: TurnScript, turn: number, opts: { startDelay?: number; userAlreadySpeaking?: boolean } = {}) => {
+      const boosted = keytermsRef.current;
+      const partials = boosted || !script.partialsRaw ? script.partials : script.partialsRaw;
+      const final = boosted || !script.finalRaw ? script.final : script.finalRaw;
+      const t0 = opts.startDelay ?? 0;
+      const step = 270;
+
+      if (!opts.userAlreadySpeaking) {
+        at(turn, t0, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SPEAKING', language: script.language }));
+      } else {
+        at(turn, t0, () => emit({ type: 'telemetry', turn_id: turn, language: script.language }));
+      }
+
+      partials.forEach((p, i) => {
+        at(turn, t0 + 120 + i * step, () => emit({ type: 'telemetry', turn_id: turn, partial_transcript: p }));
+      });
+
+      // Topic detected from the first partial → hot-swap the keyterm booster.
+      at(turn, t0 + 120 + step, () =>
+        emit({ type: 'keyterms_update', turn_id: turn, topic: script.topic, keyterms: script.keyterms }),
+      );
+
+      const tEnd = t0 + 120 + partials.length * step + 80;
+      at(turn, tEnd, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: final }));
+
+      const ttfa = jitter(script.ttfaMs, 35);
+      const tBot = tEnd + ttfa;
+      at(turn, tBot, () => {
+        emit({ type: 'telemetry', turn_id: turn, ttfa_ms: ttfa });
+        emit({ type: 'bot-started-speaking', turn_id: turn });
+      });
+      at(turn, tBot + 140, () => emit({ type: 'ui_morph', turn_id: turn, card: script.card }));
+
+      const chunkGap = 380;
+      script.tutorChunks.forEach((c, i) => {
+        at(turn, tBot + 60 + i * chunkGap, () => emit({ type: 'bot-tts-text', turn_id: turn, text: c }));
+      });
+      const tStop = tBot + 60 + script.tutorChunks.length * chunkGap + 250;
+      at(turn, tStop, () => emit({ type: 'bot-stopped-speaking', turn_id: turn }));
+
+      return tStop;
+    },
+    [at, emit],
+  );
+
+  const ensureLive = useCallback(() => {
+    if (mutedRef.current) setMuted(false);
+    if (stateRef.current.connection !== 'live') {
+      dispatch({ kind: 'connection', value: 'live' });
+    }
+  }, []);
+
+  /** Barge into the in-flight tutor turn and continue with `next`. */
+  const bargeInto = useCallback(
+    (next: TurnScript) => {
+      const oldTurn = serverTurn.current;
+      cancelTurn(oldTurn);
+      const newTurn = ++serverTurn.current;
+      const cutoff = jitter(188, 22);
+
+      // Student voice onset detected → server flushes TTS and reports cutoff.
+      emit({ type: 'telemetry', turn_id: newTurn, vad: 'BARGE_IN', barge_in_ms: cutoff });
+
+      // Late packets from the interrupted turn still arrive over the network —
+      // the reducer's turn_id filter must drop them.
+      later(110, () => emit({ type: 'bot-tts-text', turn_id: oldTurn, text: ' …aur phir relaxation step' }));
+      later(240, () => emit({ type: 'ui_morph', turn_id: oldTurn, card: SCRIPTS.dsa.card }));
+
+      playTurn(next, newTurn, { startDelay: 380, userAlreadySpeaking: true });
+    },
+    [cancelTurn, emit, later, playTurn],
+  );
+
+  /** Start a fresh turn; if the tutor is mid-sentence this *is* a barge-in. */
+  const startTurn = useCallback(
+    (script: TurnScript, opts: { noisy?: boolean } = {}) => {
+      ensureLive();
+      setNoiseFloorDb(opts.noisy ? NOISY_FLOOR : QUIET_FLOOR);
+      if (stateRef.current.orb === 'SPEAKING') {
+        bargeInto(script);
+        return;
+      }
+      cancelTurn(serverTurn.current);
+      const turn = ++serverTurn.current;
+      playTurn(script, turn);
+    },
+    [bargeInto, cancelTurn, ensureLive, playTurn],
+  );
+
+  // Orb snaps from the rose BARGE_IN flash straight back to LISTENING.
+  useEffect(() => {
+    if (state.orb !== 'BARGE_IN') return;
+    const id = window.setTimeout(() => dispatch({ kind: 'barge_in_settle' }), 420);
+    return () => window.clearTimeout(id);
+  }, [state.orb, state.turnId]);
+
+  // ── simulated audio level (replace with WebAudio analyser) ────────────────
+  useEffect(() => {
+    let raf = 0;
+    const tick = (t: number) => {
+      const s = stateRef.current;
+      const noisy = noiseRef.current > -40;
+      let target = 0;
+      if (s.connection !== 'live') target = 0;
+      else if (s.orb === 'BARGE_IN') target = 1;
+      else if (s.orb === 'SPEAKING') target = 0.42 + 0.38 * Math.abs(Math.sin(t / 170) * Math.sin(t / 61)) + Math.random() * 0.08;
+      else if (mutedRef.current) target = 0;
+      else if (s.vad === 'SPEAKING') target = 0.32 + Math.random() * 0.45;
+      else target = (noisy ? 0.16 : 0.04) + Math.random() * (noisy ? 0.12 : 0.03);
+      levelRef.current += (target - levelRef.current) * 0.18;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // ── public API ────────────────────────────────────────────────────────────
+  const reset = useCallback(() => {
+    cancelAll();
+    serverTurn.current = 0;
+    setMuted(false);
+    setNoiseFloorDb(QUIET_FLOOR);
+    dispatch({ kind: 'reset' });
+  }, [cancelAll]);
+
+  const simulator = useMemo<VoiceSession['simulator']>(
+    () => ({
+      hinglishDsaTurn: () => startTurn(SCRIPTS.dsa),
+      marathiCircuitsTurn: () => startTurn(SCRIPTS.circuits),
+      noisyRecovery: () => startTurn(SCRIPTS.recovery, { noisy: true }),
+      bargeIn: () => {
+        ensureLive();
+        setNoiseFloorDb(QUIET_FLOOR);
+        if (stateRef.current.orb === 'SPEAKING') {
+          bargeInto(SCRIPTS.bigO);
+          return;
+        }
+        // Nobody is talking yet: start a tutor answer, then cut it off mid-sentence.
+        cancelTurn(serverTurn.current);
+        const turn = ++serverTurn.current;
+        dispatch({ kind: 'sys_log', text: '▶ priming tutor speech for barge-in demo' });
+        emit({ type: 'telemetry', turn_id: turn, language: 'hi-IN / en-IN' });
+        emit({ type: 'keyterms_update', turn_id: turn, topic: SCRIPTS.dsa.topic, keyterms: SCRIPTS.dsa.keyterms });
+        emit({ type: 'ui_morph', turn_id: turn, card: SCRIPTS.dsa.card });
+        emit({ type: 'bot-started-speaking', turn_id: turn });
+        SCRIPTS.dsa.tutorChunks.slice(0, 3).forEach((c, i) => {
+          at(turn, 80 + i * 320, () => emit({ type: 'bot-tts-text', turn_id: turn, text: c }));
+        });
+        at(turn, 1150, () => bargeInto(SCRIPTS.bigO));
+      },
+      reset,
+      playDemo: () => {
+        reset();
+        later(500, () => startTurn(SCRIPTS.dsa));
+        later(3700, () => bargeInto(SCRIPTS.bigO));
+        later(10800, () => startTurn(SCRIPTS.circuits));
+        later(17600, () => startTurn(SCRIPTS.recovery, { noisy: true }));
+      },
+    }),
+    [at, bargeInto, cancelTurn, emit, ensureLive, later, reset, startTurn],
+  );
+
+  const controls = useMemo<VoiceSession['controls']>(
+    () => ({
+      toggleMute: () => setMuted((m) => !m),
+      endCall: () => {
+        cancelAll();
+        setNoiseFloorDb(QUIET_FLOOR);
+        dispatch({ kind: 'connection', value: 'ended' });
+      },
+      reconnect: () => {
+        dispatch({ kind: 'connection', value: 'connecting' });
+        later(700, () => dispatch({ kind: 'connection', value: 'live' }));
+      },
+      setKeytermsEnabled: (on) => {
+        setKeytermsEnabledState(on);
+        dispatch({ kind: 'sys_log', text: `⚙ keyterm boosting ${on ? 'ON' : 'OFF'}` });
+      },
+      selectMic: (id) => {
+        setSelectedMicId(id);
+        const label = MIC_DEVICES.find((d) => d.id === id)?.label ?? id;
+        dispatch({ kind: 'sys_log', text: `🎙 input → ${label}` });
+      },
+      chooseRecoveryOption: (optionId) => {
+        setNoiseFloorDb(QUIET_FLOOR);
+        startTurn(optionId === 'kcl' ? SCRIPTS.kcl : { ...SCRIPTS.circuits, partials: ['Voltage', 'Voltage law'], final: 'Voltage law — KVL.', partialsRaw: undefined, finalRaw: undefined });
+      },
+      runStarter: (id) => startTurn(SCRIPTS[id]),
+    }),
+    [cancelAll, later, startTurn],
+  );
+
+  return {
+    state,
+    levelRef,
+    muted,
+    keytermsEnabled,
+    noiseFloorDb,
+    micDevices: MIC_DEVICES,
+    selectedMicId,
+    controls,
+    simulator,
+  };
+}

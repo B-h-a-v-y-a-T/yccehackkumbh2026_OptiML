@@ -40,8 +40,8 @@ export function demoSpeechMetrics(t: number, active = true): AudioMetrics {
  */
 export function sampleAnalyserMetrics(
   analyser: AnalyserNode,
-  freqBuffer: Uint8Array<ArrayBuffer>,
-  timeBuffer: Float32Array<ArrayBuffer>,
+  freqBuffer: Uint8Array,
+  timeBuffer: Float32Array,
   sensitivity = 1
 ): AudioMetrics {
   analyser.getFloatTimeDomainData(timeBuffer);
@@ -81,7 +81,7 @@ export function sampleAnalyserMetrics(
  */
 export function sampleVoiceSpectrum(
   analyser: AnalyserNode,
-  freqBuffer: Uint8Array<ArrayBuffer>,
+  freqBuffer: Uint8Array,
   outBands: Float32Array,
   sensitivity = 1
 ): void {

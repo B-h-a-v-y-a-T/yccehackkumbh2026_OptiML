@@ -1,0 +1,86 @@
+import { AnimatePresence, motion } from 'framer-motion';
+import { Code2, LineChart, Sigma, Waves } from 'lucide-react';
+import type { StemCard } from '../../types/rtvi';
+import type { StarterId } from '../../hooks/useMockVoiceSession';
+import { CardView } from '../cards/CardView';
+
+interface Props {
+  card: StemCard | null;
+  cardVersion: number;
+  onRecoveryChoose: (optionId: string) => void;
+  /** Starter doubts shown on the empty board. */
+  onStarter?: (id: StarterId) => void;
+}
+
+const STARTERS: Array<{ id: StarterId; label: string }> = [
+  { id: 'dsa', label: 'Dijkstra in Hinglish' },
+  { id: 'circuits', label: 'Kirchhoff KVL in Marathi' },
+  { id: 'bigO', label: 'Big-O curve comparison' },
+];
+
+const TYPES = [
+  { icon: Sigma, label: 'formula_card' },
+  { icon: Code2, label: 'code_highlight' },
+  { icon: LineChart, label: 'mini_plot' },
+  { icon: Waves, label: 'recovery_prompt' },
+];
+
+function EmptyState({ onStarter }: { onStarter?: (id: StarterId) => void }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-5 text-center">
+      <div className="flex gap-2">
+        {TYPES.map(({ icon: Icon, label }, i) => (
+          <motion.span
+            key={label}
+            className="grid h-11 w-11 place-items-center rounded-xl border bg-sunken text-muted"
+            animate={{ y: [0, -5, 0] }}
+            transition={{ duration: 2.6, repeat: Infinity, delay: i * 0.2 }}
+            title={label}
+          >
+            <Icon size={18} />
+          </motion.span>
+        ))}
+      </div>
+      <div>
+        <p className="font-serif text-[clamp(1.6rem,2.6vw,2.2rem)] leading-tight">Ask a doubt out loud.</p>
+        <p className="indic mt-2 max-w-md text-[14px] text-muted">
+          Formulas, code and curves will morph here in sync with the answer. Pick a doubt to start — or bolo, “Dijkstra samjhao”.
+        </p>
+      </div>
+      {onStarter && (
+        <div className="flex flex-wrap justify-center gap-2">
+          {STARTERS.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => onStarter(s.id)}
+              className="rounded-full border bg-canvas/60 px-4 py-2 text-[13px] transition hover:border-tomato/50 hover:text-tomato-600 dark:hover:text-tomato-400"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Calm card container that cross-morphs between the 4 contract card types. */
+export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter }: Props) {
+  return (
+    <div className="relative h-full min-h-0 overflow-hidden rounded-[22px] border bg-panel p-[clamp(16px,2.2vw,28px)] shadow-card">
+      <div aria-hidden className="pointer-events-none absolute inset-0 bg-dots opacity-60 [mask-image:radial-gradient(80%_70%_at_50%_50%,transparent_40%,#000)]" />
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={card ? `${card.type}-${cardVersion}` : 'empty'}
+          className="relative h-full"
+          initial={{ opacity: 0, y: 14, scale: 0.985, filter: 'blur(6px)' }}
+          animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+          exit={{ opacity: 0, y: -10, scale: 0.99, filter: 'blur(6px)' }}
+          transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {card ? <CardView card={card} size="lg" onRecoveryChoose={onRecoveryChoose} /> : <EmptyState onStarter={onStarter} />}
+        </motion.div>
+      </AnimatePresence>
+    </div>
+  );
+}

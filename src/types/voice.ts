@@ -2,7 +2,8 @@ import type { VoiceOrbEmotion, VoiceOrbState, VoiceRingType } from 'voice-ring';
 
 export type VoiceAgentMode = VoiceOrbState; // 'idle' | 'listening' | 'processing' | 'speaking'
 
-export type SpeakingPaletteId = 'aurora' | 'cobalt' | 'coral' | 'emerald';
+/** `vani` = VaniSTEM brand (Tomato Red / Slate Blue / Oat White); others are the original presets. */
+export type SpeakingPaletteId = 'vani' | 'vaniLight' | 'aurora' | 'cobalt' | 'coral' | 'emerald';
 
 export interface AudioMetrics {
   /** Overall normalized amplitude 0..1 */
