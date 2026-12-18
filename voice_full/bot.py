@@ -1,0 +1,296 @@
+"""Edi voice tutor: Person 1 Voice Core entry point.
+
+Run:  python bot.py -t webrtc        then open http://localhost:7860/edi
+(Pipecat's prebuilt client at http://localhost:7860/client also works.)
+
+Pipeline:
+  transport.input -> PrivacyWakeWordGate -> STT -> TranscriptGuard
+    -> user_aggregator -> LLM -> TTS -> OutputController -> transport.output
+    -> assistant_aggregator
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from loguru import logger
+
+load_dotenv(override=True)
+
+from fastapi.responses import FileResponse  # noqa: E402
+from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
+from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
+from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
+from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
+from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.runner.run import app  # noqa: E402
+from pipecat.runner.types import RunnerArguments  # noqa: E402
+from pipecat.runner.utils import create_transport  # noqa: E402
+from pipecat.turns.user_start import (  # noqa: E402
+    ExternalUserTurnStartStrategy,
+    MinWordsUserTurnStartStrategy,
+    VADUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop import (  # noqa: E402
+    ExternalUserTurnStopStrategy,
+    SpeechTimeoutUserTurnStopStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+
+import config  # noqa: E402
+from core import events  # noqa: E402
+from core.session import VoiceSession  # noqa: E402
+from hooks import stem_sidecar  # noqa: E402
+from turn_controller import (  # noqa: E402
+    ContextShaper,
+    GuardedUserTurnStartStrategy,
+    LatencyObserver,
+    OutputController,
+    TranscriptGuard,
+)  # noqa: E402
+from wake_word_gate import PrivacyWakeWordGate  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+_requested_mode = {"mode": config.MODE}
+
+
+@app.get("/edi", include_in_schema=False)
+async def edi_test_client():
+    return FileResponse(HERE / "test_client.html")
+
+
+def build_spotter():
+    try:
+        from core.wake_engine import SherpaKeywordSpotter
+
+        spotter = SherpaKeywordSpotter()
+        logger.info("sherpa-onnx KWS loaded (local, CPU): say 'Edi'")
+        return spotter
+    except Exception as e:
+        logger.error(f"KWS unavailable ({e}); wake only via force_wake. Run `python setup_models.py`.")
+        return None
+
+
+def build_turn_strategies(mode: str = "cloud", session: VoiceSession | None = None) -> UserTurnStrategies:
+    """Local Silero VAD drives turns (offline, and cloud with STT_ENDPOINTING=manual).
+
+    Measured on venue-class Wi-Fi, Sarvam's server VAD lagged ~2 s on speech
+    start and ~5 s on speech end, so the default lets the pipeline endpoint
+    locally and Sarvam finalises the instant speech_end is sent.
+    """
+    stop_timeout = config.TURN_STOP_TIMEOUT_S
+    if mode == "offline" or config.STT_ENDPOINTING == "manual":
+        if config.NOISY_HALL_MIN_WORDS_MODE:
+            start = [MinWordsUserTurnStartStrategy(min_words=2, use_interim=True)]
+        elif session is not None:
+            start = [GuardedUserTurnStartStrategy(session)]
+        else:
+            start = [VADUserTurnStartStrategy()]
+        return UserTurnStrategies(
+            start=start,
+            stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=stop_timeout)],
+        )
+    # STT_ENDPOINTING=vad: Sarvam server VAD proposes the turn boundaries.
+    if config.NOISY_HALL_MIN_WORDS_MODE:
+        start = [MinWordsUserTurnStartStrategy(min_words=2, use_interim=True)]
+    elif os.getenv("BARGE_IN_START", "external").lower() == "local_vad":
+        start = [VADUserTurnStartStrategy()]
+    else:
+        start = [ExternalUserTurnStartStrategy(enable_interruptions=True)]
+    return UserTurnStrategies(start=start, stop=[ExternalUserTurnStopStrategy(timeout=stop_timeout)])
+
+
+def build_cloud_services(session: VoiceSession):
+    from pipecat.services.sarvam.llm import SarvamLLMService
+    from sarvam_tts_warm import SarvamWarmTTSService as SarvamTTSService
+
+    from sarvam_stt_live import SarvamLiveKeytermSTTService
+
+    if not config.SARVAM_API_KEY:
+        raise RuntimeError("SARVAM_API_KEY missing in .env (or run with MODE=offline)")
+
+    async def on_stt_event(kind: str, payload: dict):
+        await session.emit_telemetry(error=kind, error_detail=payload)
+
+    initial = session.set_active_keyterms(stem_sidecar.INITIAL_KEYTERMS)
+    stt = SarvamLiveKeytermSTTService(
+        api_key=config.SARVAM_API_KEY,
+        endpointing=config.STT_ENDPOINTING,
+        sample_rate=config.SAMPLE_RATE,
+        on_event=on_stt_event,
+        settings=SarvamLiveKeytermSTTService.Settings(
+            model=config.STT_MODEL,  # "saaras:v4" (never "-realtime")
+            language=None,  # per-turn auto language ID
+            mode=config.STT_MODE,  # codemix: native script + Latin STEM terms
+            stream_type=config.STT_STREAM_TYPE,  # fast
+            keyterms=initial,
+            prompt=config.STT_PROMPT or None,
+            threshold=config.VAD_THRESHOLD,
+            min_speech_duration_ms=config.VAD_MIN_SPEECH_MS,
+            silence_duration_ms=config.VAD_SILENCE_MS,
+        ),
+    )
+
+    llm = SarvamLLMService(
+        api_key=config.SARVAM_API_KEY,
+        settings=SarvamLLMService.Settings(
+            model=config.LLM_MODEL,  # sarvam-105b-conversations -> /v1, no reasoning_effort
+            temperature=config.LLM_TEMPERATURE,
+            max_tokens=config.LLM_MAX_TOKENS,
+            system_instruction=stem_sidecar.get_system_prompt(),
+        ),
+    )
+
+    tts_settings = dict(
+        model=config.TTS_MODEL,
+        voice=config.TTS_VOICE,
+        language=config.TTS_LANGUAGE,
+        min_buffer_size=config.TTS_MIN_BUFFER_SIZE,
+        max_chunk_length=config.TTS_MAX_CHUNK_LENGTH,
+    )
+    dict_id = os.getenv("SARVAM_PRONUNCIATION_DICT_ID", "").strip()
+    if dict_id and os.getenv("SARVAM_PRONUNCIATION_DICT_VERIFIED", "").lower() == "true":
+        tts_settings["dict_id"] = dict_id
+    elif dict_id:
+        logger.warning("SARVAM_PRONUNCIATION_DICT_ID set but not verified; run setup_pronunciation_dict.py --verify")
+    tts = SarvamTTSService(
+        api_key=config.SARVAM_API_KEY,
+        sample_rate=config.SAMPLE_RATE,
+        # Pipecat drops a reply's audio after 3 s of silence from the server.
+        # Sarvam (free tier) was observed stalling ~8 s mid-reply, so the rest
+        # of the answer was discarded. Sarvam signals the real end of audio, so
+        # a longer stall window costs nothing on normal turns.
+        stop_frame_timeout_s=config.TTS_STALL_TIMEOUT_S,
+        settings=SarvamTTSService.Settings(**tts_settings),
+        # Person 2's scrubber: no Markdown / LaTeX / code symbols reach the voice.
+        text_transforms=[("*", stem_sidecar.tts_sanitize_transform)],
+    )
+    return stt, llm, tts
+
+
+def tts_voice_for_lang(lang: str) -> str | None:
+    """Voice for non-Devanagari routing: TTS_VOICE_TA_IN=..., TTS_VOICE_TE_IN=..., etc."""
+    return os.getenv(f"TTS_VOICE_{lang.replace('-', '_').upper()}") or None
+
+
+async def run_bot(transport, runner_args: RunnerArguments):
+    mode = _requested_mode["mode"]
+    session = VoiceSession(mode=mode)
+    logger.info(f"session {session.session_id} starting in MODE={mode}")
+
+    gate = PrivacyWakeWordGate(session, build_spotter())
+    output = OutputController(session)
+
+    if mode == "offline":
+        from fallback_offline import build_offline_services
+
+        stt, llm, tts = build_offline_services(session)
+        update_keyterms = _keyterms_noop(session)
+    else:
+        stt, llm, tts = build_cloud_services(session)
+        update_keyterms = stt.update_keyterms_live
+
+    brain = stem_sidecar.StemBrainBridge(session)  # Person 2 STEM brain, one per session
+    guard = TranscriptGuard(
+        session,
+        go_to_sleep=gate.go_to_sleep,
+        update_keyterms=update_keyterms,
+        tts_voice_for_lang=tts_voice_for_lang,
+        brain=brain,
+    )
+
+    context = LLMContext()
+    shaper = ContextShaper(session, max_messages=config.CONTEXT_MAX_MESSAGES, brain=brain)
+    vad = SileroVADAnalyzer(
+        params=VADParams(
+            confidence=config.VAD_THRESHOLD,
+            start_secs=config.VAD_MIN_SPEECH_MS / 1000,
+            stop_secs=config.VAD_SILENCE_MS / 1000,
+            min_volume=config.VAD_MIN_VOLUME,
+        )
+    )
+    user_agg, assistant_agg = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=vad,
+            user_turn_strategies=build_turn_strategies(mode, session),
+            # Default 5 s: a noise turn whose transcript we drop would hold the
+            # floor that long. 1.5 s closes it quickly.
+            user_turn_stop_timeout=config.USER_TURN_STOP_TIMEOUT_S,
+        ),
+    )
+
+    pipeline = Pipeline(
+        [transport.input(), gate, stt, guard, user_agg, shaper, llm, tts, output, transport.output(), assistant_agg]
+    )
+    worker = PipelineWorker(
+        pipeline,
+        idle_timeout_secs=runner_args.pipeline_idle_timeout_secs,
+        observers=[LatencyObserver(session, output)],
+    )
+
+    async def on_set_mode(new_mode: str):
+        _requested_mode["mode"] = new_mode
+        logger.warning(f"set_mode={new_mode}: takes effect on next connection (reload the client)")
+        await session.emit_telemetry(wake_event=f"MODE_PENDING_{new_mode.upper()}")
+
+    gate.on_set_mode = on_set_mode
+
+    async def on_export_notes():
+        await session.emit(events.lecture_notes_event(session.turn_id, brain.export_lecture_notes()))
+
+    gate.on_export_notes = on_export_notes
+
+    @worker.rtvi.event_handler("on_client_message")
+    async def _on_client_message(rtvi, msg):
+        # RTVIClientMessageFrame is also handled inside the gate; this covers
+        # transports where the frame does not traverse the gate.
+        logger.debug(f"client message {msg.type}: {msg.data}")
+
+    @transport.event_handler("on_client_disconnected")
+    async def _on_disconnected(transport, client):
+        logger.info("client disconnected")
+        _save_lecture_notes(session, brain)
+        await runner.cancel()
+
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+    await runner.run()
+
+
+def _save_lecture_notes(session: VoiceSession, brain) -> None:
+    """Person 2 lecture notes for the session, kept on disk after disconnect."""
+    try:
+        if not brain.controller.session_log:
+            return
+        path = config.LOG_DIR / f"lecture_notes_{session.session_id}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(brain.export_lecture_notes(), encoding="utf-8")
+        logger.info(f"lecture notes saved: {path}")
+    except Exception as e:
+        logger.warning(f"could not save lecture notes: {e}")
+
+
+def _keyterms_noop(session: VoiceSession):
+    async def _update(terms: list[str]) -> list[str]:
+        return session.set_active_keyterms(terms)
+
+    return _update
+
+
+async def bot(runner_args: RunnerArguments):
+    transport = await create_transport(runner_args)
+    await run_bot(transport, runner_args)
+
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+
+    main()

@@ -1,0 +1,381 @@
+"""Shared session state, turn_id fencing and sidecar isolation.
+
+One `VoiceSession` instance is shared by the wake gate, the transcript guard,
+the output controller and the latency observer. It is framework-free so every
+edge case (rapid double barge-in, stale audio, sidecar timeouts, TTFA) is
+unit-testable without Pipecat or network access.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from loguru import logger
+
+import config
+from core import events
+from core.metrics_log import MetricsLogger
+from core.text_utils import clean_keyterms
+
+EmitFn = Callable[[dict[str, Any]], Awaitable[None]]
+AudioFn = Callable[[bytes], Awaitable[None]]
+
+
+async def _noop_emit(_: dict[str, Any]) -> None:
+    return None
+
+
+async def _noop_audio(_: bytes) -> None:
+    return None
+
+
+@dataclass
+class TurnRecord:
+    turn_id: int
+    transcript: str = ""
+    detected_language: str | None = None
+    ttfa_ms: float | None = None
+    barge_in_ms: float | None = None
+    interrupted: bool = False
+    written: bool = False
+
+
+@dataclass
+class VoiceSession:
+    mode: str = config.MODE
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    session_state: str = events.PRIVACY_STANDBY
+    session_epoch: int = 0
+    vad_state: str = events.VAD_IDLE
+    detected_language: str | None = None
+    partial_transcript: str = ""
+    final_transcript: str = ""
+    cloud_audio_bytes_sent: int = 0
+    active_keyterms: list[str] = field(default_factory=list)
+    last_ttfa_ms: float | None = None
+    last_barge_in_ms: float | None = None
+    epoch_final_count: int = 0  # meaningful finals since the last wake
+    metrics: MetricsLogger = field(default_factory=MetricsLogger)
+
+    # --- turn fencing (private) ---
+    _turn_id: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _user_speaking: bool = False
+    _bot_speaking: bool = False
+    _response_turn: int = -1  # turn whose TTS audio is currently allowed out
+    _ttfa_start: float | None = None
+    _ttfa_turn: int = -1
+    _interrupt_start: float | None = None
+    _interrupted_turn: int = -1
+    _records: dict[int, TurnRecord] = field(default_factory=dict)
+    _sidecar_task: asyncio.Task | None = None
+    _sidecar_turn: int = -1
+    _emit: EmitFn = _noop_emit
+    _play_audio: AudioFn = _noop_audio
+    _flush_hooks: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+
+    # ------------------------------------------------------------- wiring
+    def set_emitter(self, fn: EmitFn) -> None:
+        self._emit = fn
+
+    def set_audio_player(self, fn: AudioFn) -> None:
+        self._play_audio = fn
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        try:
+            await self._emit(event)
+        except Exception as e:  # telemetry must never break voice
+            logger.warning(f"emit failed: {e}")
+
+    async def play_audio(self, pcm: bytes) -> None:
+        try:
+            await self._play_audio(pcm)
+        except Exception as e:
+            logger.warning(f"earcon playback failed: {e}")
+
+    # ------------------------------------------------------------- properties
+    @property
+    def turn_id(self) -> int:
+        return self._turn_id
+
+    @property
+    def bot_speaking(self) -> bool:
+        return self._bot_speaking
+
+    @property
+    def user_speaking(self) -> bool:
+        return self._user_speaking
+
+    @property
+    def response_pending(self) -> bool:
+        """User finished a question and the answer is not audible yet (LLM/TTS
+        in flight). Expires after 15 s so a failed request can't wedge turns."""
+        start = self._ttfa_start
+        return start is not None and (time.perf_counter() - start) < 15.0
+
+    @property
+    def busy(self) -> bool:
+        return self._bot_speaking or self.response_pending
+
+    @property
+    def is_active(self) -> bool:
+        return self.session_state == events.ACTIVE_SESSION
+
+    def record(self, turn_id: int | None = None) -> TurnRecord:
+        tid = self._turn_id if turn_id is None else turn_id
+        rec = self._records.get(tid)
+        if rec is None:
+            rec = TurnRecord(turn_id=tid)
+            self._records[tid] = rec
+            # Bound memory: keep only recent turns.
+            for old in [k for k in self._records if k < tid - 16]:
+                self._records.pop(old, None)
+        return rec
+
+    # ------------------------------------------------------------- telemetry
+    def telemetry(self, **extra: Any) -> dict[str, Any]:
+        return events.telemetry_event(
+            turn_id=self._turn_id,
+            session_state=self.session_state,
+            mode=self.mode,
+            vad_state=self.vad_state,
+            ttfa_ms=self.last_ttfa_ms,
+            barge_in_ms=self.last_barge_in_ms,
+            detected_language=self.detected_language,
+            partial_transcript=self.partial_transcript,
+            final_transcript=self.final_transcript,
+            cloud_audio_bytes_sent=self.cloud_audio_bytes_sent,
+            active_keyterm_count=len(self.active_keyterms),
+            **extra,
+        )
+
+    async def emit_telemetry(self, **extra: Any) -> None:
+        await self.emit(self.telemetry(**extra))
+
+    # ------------------------------------------------------------- keyterms
+    def set_active_keyterms(self, terms: list[str]) -> list[str]:
+        self.active_keyterms = clean_keyterms(terms)
+        return self.active_keyterms
+
+    # ------------------------------------------------------------- turn fencing
+    async def on_user_started_speaking(self, now: float | None = None) -> bool:
+        """vad.speech_start. Returns True if this was a barge-in (flush required)."""
+        now = time.perf_counter() if now is None else now
+        with self._lock:
+            prev_turn = self._turn_id
+            self._turn_id += 1
+            new_turn = self._turn_id
+            self._user_speaking = True
+            # Barge-in = user speech while bot audio is audible. (In-flight LLM/TTS
+            # with no audio yet is still fenced below, just not timed as a barge-in.)
+            barge = self._bot_speaking
+            # Fence: no audio from any older turn may leave from now on.
+            self._response_turn = -1
+            self._ttfa_start = None
+        self.cancel_sidecar()
+        self.partial_transcript = ""
+        self.final_transcript = ""
+        if barge:
+            # Only the first interruption of a burst sets the start time; a rapid
+            # second barge-in before audio ceased keeps measuring from the first.
+            if self._interrupt_start is None:
+                self._interrupt_start = now
+                self._interrupted_turn = prev_turn
+            rec = self.record(prev_turn)
+            rec.interrupted = True
+            self.vad_state = events.VAD_BARGE_IN
+            await self.emit(events.flush_audio_event(new_turn))
+            for hook in list(self._flush_hooks):
+                try:
+                    await hook()
+                except Exception as e:
+                    logger.warning(f"flush hook failed: {e}")
+        else:
+            self.vad_state = events.VAD_SPEAKING
+        await self.emit_telemetry()
+        return barge
+
+    async def on_user_stopped_speaking(self, now: float | None = None) -> None:
+        """vad.speech_end: starts the TTFA clock for the current turn."""
+        now = time.perf_counter() if now is None else now
+        with self._lock:
+            self._user_speaking = False
+            self._ttfa_start = now
+            self._ttfa_turn = self._turn_id
+            self._response_turn = self._turn_id
+        self.vad_state = events.VAD_SILENT
+        await self.emit_telemetry()
+
+    def allow_tts_audio(self) -> bool:
+        """Fence check for an outgoing TTS audio frame."""
+        with self._lock:
+            return (not self._user_speaking) and self._response_turn == self._turn_id
+
+    async def on_tts_audio(self, now: float | None = None) -> float | None:
+        """First TTS audio frame of a turn -> returns TTFA in ms (else None)."""
+        now = time.perf_counter() if now is None else now
+        with self._lock:
+            if self._ttfa_start is None or self._ttfa_turn != self._turn_id:
+                return None
+            ttfa = round((now - self._ttfa_start) * 1000, 1)
+            self._ttfa_start = None
+            turn = self._turn_id
+        self.last_ttfa_ms = ttfa
+        self.record(turn).ttfa_ms = ttfa
+        logger.info(f"[turn {turn}] TTFA {ttfa} ms")
+        await self.emit_telemetry()
+        return ttfa
+
+    async def report_ttfa(self, ttfa_ms: float) -> None:
+        """TTFA measured externally (Pipecat observer on the pipeline clock)."""
+        with self._lock:
+            turn = self._turn_id
+            self._ttfa_start = None
+        ttfa_ms = round(ttfa_ms, 1)
+        self.last_ttfa_ms = ttfa_ms
+        self.record(turn).ttfa_ms = ttfa_ms
+        logger.info(f"[turn {turn}] TTFA {ttfa_ms} ms")
+        await self.emit_telemetry()
+
+    @property
+    def barge_in_pending(self) -> bool:
+        return self._interrupt_start is not None
+
+    async def close_barge_in(self, now: float | None = None) -> float | None:
+        """Bot audio has been cut (interruption reached the output, or bot stopped)."""
+        if self._interrupt_start is None:
+            return None
+        now = time.perf_counter() if now is None else now
+        barge_ms = round((now - self._interrupt_start) * 1000, 1)
+        self._interrupt_start = None
+        self.last_barge_in_ms = barge_ms
+        rec = self.record(self._interrupted_turn)
+        rec.barge_in_ms = barge_ms
+        logger.info(f"[turn {self._interrupted_turn}] barge-in cutoff {barge_ms} ms")
+        self.write_turn(self._interrupted_turn)
+        await self.emit_telemetry()
+        return barge_ms
+
+    async def on_bot_started_speaking(self) -> None:
+        self._bot_speaking = True
+
+    async def on_bot_stopped_speaking(self, now: float | None = None) -> float | None:
+        """Audio output ceased. Closes a pending barge-in measurement."""
+        self._bot_speaking = False
+        barge_ms = None
+        if self._interrupt_start is not None:
+            barge_ms = await self.close_barge_in(now)
+        else:
+            # Natural completion of the current turn's response (only once it spoke).
+            cur = self._records.get(self._turn_id)
+            if cur is not None and cur.ttfa_ms is not None:
+                self.write_turn(self._turn_id)
+            if not self._user_speaking:
+                self.vad_state = events.VAD_IDLE
+                await self.emit_telemetry()
+        return barge_ms
+
+    def add_flush_hook(self, fn: Callable[[], Awaitable[None]]) -> None:
+        self._flush_hooks.append(fn)
+
+    # ------------------------------------------------------------- transcripts
+    async def on_partial_transcript(self, text: str) -> None:
+        self.partial_transcript = text
+        await self.emit_telemetry()
+
+    async def on_final_transcript(self, text: str, language: str | None) -> None:
+        self.final_transcript = text
+        self.partial_transcript = ""
+        self.epoch_final_count += 1
+        if language:
+            self.detected_language = language
+        rec = self.record()
+        rec.transcript = (rec.transcript + " " + text).strip() if rec.transcript else text
+        rec.detected_language = self.detected_language
+        await self.emit_telemetry()
+
+    # ------------------------------------------------------------- jsonl
+    def write_turn(self, turn_id: int, false_trigger_flag: bool = False) -> dict | None:
+        rec = self._records.get(turn_id)
+        if rec is None or rec.written or not (rec.transcript or rec.ttfa_ms or rec.barge_in_ms):
+            return None
+        rec.written = True
+        try:
+            return self.metrics.write_turn(
+                session_id=self.session_id,
+                turn_id=turn_id,
+                mode=self.mode,
+                detected_language=rec.detected_language,
+                transcript=rec.transcript,
+                ttfa_ms=rec.ttfa_ms,
+                barge_in_ms=rec.barge_in_ms,
+                active_keyterms=self.active_keyterms,
+                false_trigger_flag=false_trigger_flag,
+                interrupted=rec.interrupted,
+            )
+        except Exception as e:
+            logger.warning(f"metrics write failed: {e}")
+            return None
+
+    def log_false_wake(self, reason: str) -> dict | None:
+        """A wake that ended without a single real question = false trigger."""
+        try:
+            return self.metrics.write_turn(
+                session_id=self.session_id,
+                turn_id=self._turn_id,
+                mode=self.mode,
+                detected_language=None,
+                transcript="",
+                ttfa_ms=None,
+                barge_in_ms=None,
+                active_keyterms=self.active_keyterms,
+                false_trigger_flag=True,
+                sleep_reason=reason,
+            )
+        except Exception as e:
+            logger.warning(f"metrics write failed: {e}")
+            return None
+
+    # ------------------------------------------------------------- sidecar isolation
+    def launch_sidecar(self, coro_factory: Callable[[], Awaitable[None]]) -> asyncio.Task:
+        """Run Person 2's sidecar detached, under a timeout, bound to this turn_id."""
+        self.cancel_sidecar()
+        turn = self._turn_id
+
+        async def _guarded() -> None:
+            try:
+                await asyncio.wait_for(coro_factory(), timeout=config.SIDECAR_TIMEOUT_S)
+            except asyncio.CancelledError:
+                logger.debug(f"[turn {turn}] sidecar cancelled")
+                raise
+            except asyncio.TimeoutError:
+                logger.warning(f"[turn {turn}] sidecar timed out after {config.SIDECAR_TIMEOUT_S}s")
+            except Exception as e:
+                logger.warning(f"[turn {turn}] sidecar error (voice unaffected): {e!r}")
+
+        task = asyncio.get_running_loop().create_task(_guarded(), name=f"sidecar-{turn}")
+        self._sidecar_task = task
+        self._sidecar_turn = turn
+        return task
+
+    def cancel_sidecar(self) -> None:
+        task = self._sidecar_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._sidecar_task = None
+
+    # ------------------------------------------------------------- session lifecycle
+    def reset_for_standby(self) -> None:
+        self.cancel_sidecar()
+        with self._lock:
+            self._response_turn = -1
+            self._ttfa_start = None
+            self._user_speaking = False
+        self._interrupt_start = None
+        self.vad_state = events.VAD_IDLE
+        self.partial_transcript = ""

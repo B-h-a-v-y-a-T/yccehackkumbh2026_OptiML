@@ -1,0 +1,5 @@
+# MODE=offline parachute (install on top of requirements.txt)
+pipecat-ai[whisper,piper]>=1.18
+faster-whisper
+onnxruntime
+# last-resort voice: OS package `espeak-ng`

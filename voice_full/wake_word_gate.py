@@ -1,0 +1,136 @@
+"""PrivacyWakeWordGate: Pipecat adapter over core.wake_engine.WakeEngine.
+
+Placement: immediately after transport.input(), before the STT service.
+In PRIVACY_STANDBY no InputAudioRawFrame is pushed downstream, so not a single
+audio byte reaches Sarvam until "Edi" is heard locally.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from loguru import logger
+from pipecat.frames.frames import (
+    CancelFrame,
+    EndFrame,
+    Frame,
+    InputAudioRawFrame,
+    StartFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+import config
+from core import events
+from core.earcons import load_earcons
+from core.session import VoiceSession
+from core.wake_engine import KeywordSpotter, WakeEngine
+
+try:
+    from pipecat.processors.frameworks.rtvi.frames import RTVIClientMessageFrame
+except ImportError:  # pragma: no cover
+    RTVIClientMessageFrame = None  # type: ignore[assignment]
+
+
+def parse_client_action(msg_type: str | None, data: Any) -> str | None:
+    """Accept both `{t: "force_wake"}` and `{t: "...", d: {"action": "force_wake"}}`."""
+    if isinstance(data, dict) and isinstance(data.get("action"), str):
+        return data["action"]
+    return msg_type
+
+
+class PrivacyWakeWordGate(FrameProcessor):
+    def __init__(self, session: VoiceSession, spotter: KeywordSpotter | None, **kwargs):
+        super().__init__(**kwargs)
+        self.session = session
+        self.engine = WakeEngine(session, spotter)
+        self._wake_pcm, self._sleep_pcm = load_earcons()
+        self._idle_task: asyncio.Task | None = None
+        self.on_set_mode = None  # optional async callback(mode: str)
+        self.on_export_notes = None  # optional async callback(): Person 2 lecture notes
+
+    # ------------------------------------------------------------------ lifecycle
+    async def _start(self) -> None:
+        if self._idle_task is None:
+            self._idle_task = self.create_task(self._idle_loop(), name="edi-idle-watch")
+        await self.session.emit_telemetry()
+
+    async def _stop(self) -> None:
+        if self._idle_task is not None:
+            await self.cancel_task(self._idle_task)
+            self._idle_task = None
+
+    async def _idle_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1.0)
+            try:
+                if self.engine.idle_expired():
+                    await self.go_to_sleep(reason="idle_timeout")
+            except Exception as e:
+                logger.warning(f"idle watcher error: {e}")
+
+    # ------------------------------------------------------------------ frames
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, InputAudioRawFrame):
+            await self._handle_audio(frame)
+            return  # pushed (or blocked) inside _handle_audio
+
+        if RTVIClientMessageFrame is not None and isinstance(frame, RTVIClientMessageFrame):
+            await self.handle_client_action(parse_client_action(frame.type, frame.data), frame.data)
+
+        if isinstance(frame, StartFrame):
+            await self.push_frame(frame, direction)
+            await self._start()
+            return
+        if isinstance(frame, (EndFrame, CancelFrame)):
+            await self._stop()
+
+        await self.push_frame(frame, direction)
+
+    async def _handle_audio(self, frame: InputAudioRawFrame) -> None:
+        if frame.sample_rate != config.SAMPLE_RATE and self.session.session_state == events.PRIVACY_STANDBY:
+            logger.warning(f"gate expects 16 kHz audio, got {frame.sample_rate}; KWS may degrade")
+        res = self.engine.process(frame.audio)
+        if res.woke:
+            await self._on_wake(res.keyword or "EDI")
+        for chunk in res.forward:
+            if chunk is frame.audio:
+                await self.push_frame(frame)
+            else:
+                await self.push_frame(
+                    InputAudioRawFrame(audio=chunk, sample_rate=frame.sample_rate, num_channels=frame.num_channels)
+                )
+
+    # ------------------------------------------------------------------ transitions
+    async def _on_wake(self, keyword: str) -> None:
+        # 1) tactile feedback first: local earcon straight to transport output
+        await self.session.play_audio(self._wake_pcm)
+        # 2) state already flipped by the engine; 3) broadcast
+        await self.session.emit_telemetry(wake_event="EDI_DETECTED", wake_keyword=keyword)
+
+    async def force_wake(self) -> None:
+        res = self.engine.wake(keyword="FORCE_WAKE")
+        if res.woke:
+            await self._on_wake("FORCE_WAKE")
+
+    async def go_to_sleep(self, reason: str) -> None:
+        if not self.engine.sleep(reason=reason):
+            return
+        await self.broadcast_interruption()  # cancels in-flight LLM / TTS
+        await self.session.play_audio(self._sleep_pcm)
+        await self.session.emit_telemetry(wake_event=f"SLEEP_{reason.upper()}")
+
+    async def handle_client_action(self, action: str | None, data: Any = None) -> None:
+        if action == "force_wake":
+            await self.force_wake()
+        elif action == "force_sleep":
+            await self.go_to_sleep(reason="force_sleep")
+        elif action == "export_notes":
+            if self.on_export_notes is not None:
+                await self.on_export_notes()
+        elif action == "set_mode":
+            mode = (data or {}).get("mode") if isinstance(data, dict) else None
+            if mode in ("cloud", "offline") and self.on_set_mode is not None:
+                await self.on_set_mode(mode)

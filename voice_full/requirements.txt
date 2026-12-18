@@ -1,0 +1,12 @@
+# Person 1 Voice Core: Python 3.11-3.13 (onnxruntime / sherpa-onnx wheels)
+pipecat-ai[webrtc,sarvam,silero,runner]>=1.18
+sherpa-onnx>=1.10
+sentencepiece          # only for setup_models.py keyword tokenisation
+numpy
+scipy
+python-dotenv
+loguru
+aiofiles
+websockets
+pytest
+pytest-asyncio
