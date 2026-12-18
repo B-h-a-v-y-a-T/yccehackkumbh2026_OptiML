@@ -6,11 +6,14 @@ import { percentile } from '../../lib/sessionReducer';
 import { THRESHOLDS } from '../../types/rtvi';
 import type { VadState } from '../../types/rtvi';
 import { cn } from '../../lib/cn';
+import type { VoiceLockInfo } from '../../hooks/useMockVoiceSession';
 
 interface Props {
   state: SessionState;
   keytermsEnabled: boolean;
   onToggleKeyterms: (on: boolean) => void;
+  /** Live transport only: local speaker verification. */
+  voiceLock?: VoiceLockInfo;
 }
 
 const VAD_STATES: Array<{ v: VadState; color: string }> = [
@@ -90,7 +93,7 @@ function fmtTime(ts: number) {
   return `${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(Math.floor(d.getMilliseconds() / 10)).padStart(2, '0')}`;
 }
 
-export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms }: Props) {
+export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms, voiceLock }: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = feedRef.current;
@@ -199,6 +202,34 @@ export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms }: Props
             <p className="text-[11px] text-muted">NCERT + ExamBench FAISS index armed (&lt; 30 ms)</p>
           )}
         </Section>
+
+        {voiceLock && (
+          <Section
+            title="Voice lock · local speaker check"
+            right={
+              <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset', voiceLock.serverLocked ? 'bg-emerald-500/10 text-emerald-600 ring-emerald-500/30 dark:text-emerald-400' : 'text-muted ring-ink/10')}>
+                {voiceLock.serverLocked ? 'MY VOICE ONLY' : 'ALL VOICES'}
+              </span>
+            }
+          >
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <div className="text-[10px] text-muted">match score</div>
+                <div className={cn('text-[18px] font-semibold', voiceLock.score === null ? 'text-muted/50' : voiceLock.verified === false ? 'text-rose' : 'text-emerald-500')}>
+                  {voiceLock.score === null ? '—' : voiceLock.score.toFixed(2)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-muted">blocked</div>
+                <div className="text-[18px] font-semibold">{voiceLock.blocked}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-muted">voiceprint</div>
+                <div className="pt-1 text-[11px]">{voiceLock.enrolled ? 'RAM only' : voiceLock.available === false ? 'model missing' : 'none'}</div>
+              </div>
+            </div>
+          </Section>
+        )}
 
         <Section title="Dynamic keyterms">
           <label className="flex cursor-pointer items-center justify-between">

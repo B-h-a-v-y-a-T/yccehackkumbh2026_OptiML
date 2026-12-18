@@ -11,3 +11,7 @@ aiofiles
 websockets
 pytest
 pytest-asyncio
+# Adaptive Test Mode, Neural TTS & NCERT/ExamBench Syllabus Guardrail
+edge-tts
+faiss-cpu
+sentence-transformers

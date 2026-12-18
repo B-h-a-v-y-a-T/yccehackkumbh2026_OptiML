@@ -81,6 +81,7 @@ class TranscriptGuard(FrameProcessor):
         self._tts_lang = config.TTS_LANGUAGE
         self._last_epoch_seen = -1
         self.dropped_noise_transcripts = 0
+        self.voice_blocked_transcripts = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -99,6 +100,9 @@ class TranscriptGuard(FrameProcessor):
 
     async def _handle_final(self, frame: TranscriptionFrame, direction: FrameDirection) -> None:
         raw = frame.text or ""
+        # Voice Lock first: a bystander must not be able to ask OR to say "bye Edi".
+        if not await self._speaker_allowed(raw):
+            return
         # Sleep intent is checked before stripping ("bye Edi" must still match).
         if is_sleep_intent(raw):
             logger.info(f"sleep intent: {raw!r}")
@@ -192,6 +196,35 @@ class TranscriptGuard(FrameProcessor):
             FrameDirection.DOWNSTREAM,
         )
         self._launch_sidecar(text, reply_lang)
+
+    async def _speaker_allowed(self, raw: str) -> bool:
+        """My Voice Only: the verification started mid-utterance is normally done
+        by now (0 ms wait); waits at most VOICE_LOCK_WAIT_TIMEOUT_S otherwise."""
+        lock = self.session.voice_lock
+        if not lock.is_active_lock:
+            return True
+        result = await self.session.voice_collector.result_for_final()
+        if result.allowed:
+            if result.score is not None:
+                logger.info(
+                    f"voice lock: matched score={result.score:.2f} (thr {lock.threshold:.2f}, "
+                    f"{result.duration_s:.1f}s voiced, adapted x{lock.adapted_updates})"
+                )
+            else:
+                logger.info(f"voice lock: allowed ({result.reason}, {result.duration_s:.1f}s voiced)")
+            self.session.mark_turn_allowed()
+            await self.session.emit_telemetry(speaker_verified=True, speaker_reason=result.reason)
+            return True
+        self.voice_blocked_transcripts += 1
+        score = result.score if result.score is not None else float("nan")
+        self._drop(raw, f"voice_lock mismatch score={score:.2f}")
+        logger.info(f"voice lock: blocked non-enrolled voice (score {score:.2f} < {lock.threshold:.2f})")
+        # No answer is coming for this turn: don't leave a response "pending".
+        self.session.mark_turn_blocked()
+        await self.session.emit_telemetry(
+            wake_event="VOICE_BLOCKED", speaker_verified=False, speaker_reason=result.reason
+        )
+        return False
 
     def _drop(self, text: str, reason: str) -> None:
         self.dropped_noise_transcripts += 1

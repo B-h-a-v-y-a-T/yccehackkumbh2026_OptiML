@@ -16,7 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import faiss
+try:
+    import faiss  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - optional in stripped test envs
+    faiss = None  # type: ignore[assignment]
 import numpy as np
 
 DecisionType = Literal["IN_CONTEXT", "BORDERLINE", "OUT_OF_CONTEXT", "ALLOW_CONTROL"]
@@ -189,6 +192,8 @@ class SyllabusGuardrail:
             cal = meta.get("calibration") or {}
             self._raw_floor = float(cal.get("raw_floor", 0.775))
             self._raw_ceil = float(cal.get("raw_ceil", 0.885))
+            if faiss is None:
+                raise RuntimeError("faiss-cpu is not installed; install faiss-cpu to enable SyllabusGuardrail.")
             self._index = faiss.read_index(str(self.faiss_path))
 
             from sentence_transformers import SentenceTransformer

@@ -126,6 +126,8 @@ class StemBrainBridge:
         self.remediation_rule: str = ""
         self.remediation_topic: str | None = None
         self.last_guardrail: GuardrailResult | None = None
+        self._pre_remediation_mode: tuple[str, bool] | None = None
+        self._pending_alert: dict[str, str] | None = None
 
     async def evaluate_guardrail(self, text: str, detected_lang: str) -> GuardrailResult | None:
         """Run the sub-30 ms local FAISS syllabus guardrail off the event loop."""
@@ -143,8 +145,6 @@ class StemBrainBridge:
             logger.debug(f"syllabus guardrail skipped: {exc}")
             self.last_guardrail = None
             return None
-        self._pre_remediation_mode: tuple[str, bool] | None = None
-        self._pending_alert: dict[str, str] | None = None
 
     @property
     def remediation_active(self) -> bool:

@@ -162,7 +162,7 @@ async def test_export_notes_client_action(session, sink):
 
 def test_event_contract_has_all_six_types():
     assert set(events.EVENT_TYPES) == {
-        "telemetry", "keyterms_update", "ui_morph", "flush_audio", "mode_update", "lecture_notes"
+        "telemetry", "keyterms_update", "ui_morph", "flush_audio", "mode_update", "lecture_notes", "guardrail_update"
     }
     ev = events.mode_update_event(3, "analogy", True)
     assert ev == {**ev, "type": "mode_update", "turn_id": 3, "personality": "analogy", "socratic": True}

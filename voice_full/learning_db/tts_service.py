@@ -16,8 +16,14 @@ import hashlib
 import re
 from collections import OrderedDict
 
-import edge_tts
-from edge_tts.exceptions import NoAudioReceived
+try:
+    import edge_tts
+    from edge_tts.exceptions import NoAudioReceived
+except ImportError:  # pragma: no cover - optional in stripped test envs
+    edge_tts = None  # type: ignore[assignment]
+
+    class NoAudioReceived(Exception):  # type: ignore[no-redef]
+        pass
 
 VOICE_MAP: dict[str, str] = {
     "en-IN": "en-IN-NeerjaExpressiveNeural",
@@ -116,6 +122,8 @@ def _pace_to_rate_str(pace: float) -> str:
 
 
 async def _stream_voice(text: str, voice: str, rate: str) -> bytes:
+    if edge_tts is None:
+        return b""
     communicate = edge_tts.Communicate(text, voice=voice, rate=rate)
     chunks: list[bytes] = []
     async for chunk in communicate.stream():

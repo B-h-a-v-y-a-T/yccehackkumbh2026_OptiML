@@ -403,11 +403,18 @@ def test_voice_test_routes_without_key(tmp_path, monkeypatch):
     monkeypatch.setenv("LEARNING_DB_PATH", str(tmp_path / "api.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
     monkeypatch.setattr(vt, "_cfg", None)
+    from learning_db import tts_service
+
+    async def fake_tts(text, lang="en-IN", pace=1.0):
+        return b"ID3-fake-mp3" if text.strip() else b""
+
+    monkeypatch.setattr(tts_service, "synthesize_natural_speech", fake_tts)
     app = fastapi.FastAPI()
     mount_learning_routes(app)
     client = TestClient(app)
-    assert client.get("/api/voice-test/status").json() == {"tts": False, "stt": False, "tts_model": None, "stt_model": None}
-    assert client.post("/api/voice-test/tts", json={"text": "Option A", "lang": "hi-IN"}).status_code == 501
+    assert client.get("/api/voice-test/status").json() == {"tts": True, "stt": False, "tts_model": "edge-neural", "stt_model": None}
+    tts_resp = client.post("/api/voice-test/tts", json={"text": "Option A", "lang": "hi-IN"})
+    assert tts_resp.status_code == 200 and tts_resp.headers.get("content-type", "").startswith("audio/mpeg")
     assert client.post("/api/voice-test/stt", content=b"abc", headers={"content-type": "audio/webm"}).status_code == 501
     s = client.post("/api/learning/tests/start", json={"mode": "topic_practice", "target_topic": OHM, "count": 1}).json()
     q = s["questions"][0]

@@ -25,6 +25,13 @@ export interface VoiceFullTelemetry {
   final_transcript?: string;
   cloud_audio_bytes_sent?: number;
   active_keyterm_count?: number;
+  // Voice Lock (additive fields)
+  voice_lock_enabled?: boolean;
+  voiceprint_enrolled?: boolean;
+  speaker_score?: number | null;
+  speaker_blocked_count?: number;
+  speaker_verified?: boolean;
+  speaker_reason?: string;
   wake_event?: string;
   wake_keyword?: string;
   error?: string;

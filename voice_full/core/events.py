@@ -39,6 +39,10 @@ def telemetry_event(
     final_transcript: str,
     cloud_audio_bytes_sent: int,
     active_keyterm_count: int,
+    voice_lock_enabled: bool = False,
+    voiceprint_enrolled: bool = False,
+    speaker_score: float | None = None,
+    speaker_blocked_count: int = 0,
     **extra: Any,
 ) -> dict[str, Any]:
     ev = {
@@ -55,6 +59,11 @@ def telemetry_event(
         "final_transcript": final_transcript,
         "cloud_audio_bytes_sent": cloud_audio_bytes_sent,
         "active_keyterm_count": active_keyterm_count,
+        # Voice Lock (additive; older clients ignore them)
+        "voice_lock_enabled": bool(voice_lock_enabled),
+        "voiceprint_enrolled": bool(voiceprint_enrolled),
+        "speaker_score": speaker_score,
+        "speaker_blocked_count": int(speaker_blocked_count),
     }
     # Optional extras (e.g. wake_event) are allowed; frontend ignores unknown keys.
     ev.update({k: v for k, v in extra.items() if v is not None})

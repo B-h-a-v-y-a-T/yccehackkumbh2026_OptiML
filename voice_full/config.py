@@ -74,6 +74,33 @@ SLEEP_PHRASES: tuple[str, ...] = (
     "thank you edi",
 )
 
+# ---------------------------------------------------------------- voice lock (local speaker verification)
+# ERes2Net speaker model (sherpa-onnx, CPU). Do NOT swap for CAM++ (AveragePool
+# length bug) or the unpatched wespeaker ResNet34 (missing normalize metadata).
+SPEAKER_MODEL_DIR: Path = Path(os.getenv("SPEAKER_MODEL_DIR", ROOT / "models" / "speaker"))
+SPEAKER_MODEL_NAME: str = "3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"
+SPEAKER_MODEL_PATH: Path = SPEAKER_MODEL_DIR / SPEAKER_MODEL_NAME
+SPEAKER_NUM_THREADS: int = _int("SPEAKER_NUM_THREADS", 1)
+# 0.40: browser-recorded enrollment vs WebRTC (Opus) live audio lowers same-speaker
+# scores; ERes2Net different-speaker scores sit well below this.
+VOICE_LOCK_THRESHOLD: float = _float("VOICE_LOCK_THRESHOLD", 0.40)  # cosine to the enrolled centroid
+VOICE_LOCK_SAMPLE_S: float = _float("VOICE_LOCK_SAMPLE_S", 1.0)  # voiced audio before the first window is scored
+VOICE_LOCK_WINDOW_S: float = _float("VOICE_LOCK_WINDOW_S", 1.5)  # audio per scored window (latest voiced audio)
+VOICE_LOCK_HOP_S: float = _float("VOICE_LOCK_HOP_S", 0.5)  # new voiced audio between windows
+VOICE_LOCK_MIN_VERIFY_S: float = _float("VOICE_LOCK_MIN_VERIFY_S", 0.55)
+VOICE_LOCK_RECENT_GRACE_S: float = _float("VOICE_LOCK_RECENT_GRACE_S", 15.0)
+VOICE_LOCK_WAIT_TIMEOUT_S: float = _float("VOICE_LOCK_WAIT_TIMEOUT_S", 0.25)
+VOICE_LOCK_ENROLL_MIN_RMS: float = _float("VOICE_LOCK_ENROLL_MIN_RMS", 0.008)
+VOICE_LOCK_SPEECH_RMS: float = _float("VOICE_LOCK_SPEECH_RMS", 0.01)  # absolute floor for "voiced"
+VOICE_LOCK_NOISE_RATIO: float = _float("VOICE_LOCK_NOISE_RATIO", 2.5)  # voiced = this x the tracked noise floor
+# Live adaptation: confident matches nudge the voiceprint toward the call's
+# audio channel, never further than ADAPT_MAX_DRIFT from the enrolled voice.
+VOICE_LOCK_ADAPT: bool = _bool("VOICE_LOCK_ADAPT", True)
+VOICE_LOCK_ADAPT_RATE: float = _float("VOICE_LOCK_ADAPT_RATE", 0.2)
+VOICE_LOCK_ADAPT_MARGIN: float = _float("VOICE_LOCK_ADAPT_MARGIN", 0.05)
+VOICE_LOCK_ADAPT_MIN_ANCHOR: float = _float("VOICE_LOCK_ADAPT_MIN_ANCHOR", 0.75)
+VOICEPRINT_TTL_S: float = _float("VOICEPRINT_TTL_S", 1800.0)  # unattached tokens expire after 30 min
+
 # ---------------------------------------------------------------- turn taking / VAD
 # manual = local Silero VAD marks speech start/end for Sarvam (fast, default).
 # vad    = Sarvam server-side VAD decides turns (measured 2 s start / 5 s end lag).

@@ -1,9 +1,11 @@
 """Download + cache everything that runs locally. Run once before the demo.
 
-    python setup_models.py            # KWS model, keywords.txt, earcons
+    python setup_models.py            # KWS model, keywords.txt, earcons, speaker model
+    python setup_models.py --skip-speaker  # without the Voice Lock speaker model
     python setup_models.py --offline  # + faster-whisper weights for MODE=offline
 
 KWS model: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (~3.3 MB of ONNX).
+Speaker model (Voice Lock): 3dspeaker ERes2Net VoxCeleb 16 kHz (~25 MB of ONNX).
 """
 
 from __future__ import annotations
@@ -59,6 +61,25 @@ def download_kws(dest: Path, force: bool = False) -> None:
                 shutil.copy2(f, dest / f.name)
     print(f"[kws] cached in {dest}")
 
+# Upstream release tag really is spelled "recongition".
+SPEAKER_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+    f"{config.SPEAKER_MODEL_NAME}"
+)
+
+
+def download_speaker_model(dest: Path, force: bool = False) -> None:
+    target = dest / config.SPEAKER_MODEL_NAME
+    if target.exists() and target.stat().st_size > 1_000_000 and not force:
+        print(f"[speaker] already cached: {target}")
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".onnx.part")
+    print(f"[speaker] downloading {SPEAKER_URL}")
+    urllib.request.urlretrieve(SPEAKER_URL, tmp)
+    tmp.replace(target)
+    print(f"[speaker] cached: {target} ({target.stat().st_size / 1e6:.1f} MB)")
+
 
 def write_keywords(dest: Path) -> None:
     try:
@@ -99,13 +120,16 @@ def cache_offline() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--force", action="store_true", help="re-download the KWS model")
+    ap.add_argument("--force", action="store_true", help="re-download the KWS and speaker models")
     ap.add_argument("--offline", action="store_true", help="also cache offline parachute models")
     ap.add_argument("--keywords-only", action="store_true", help="only regenerate keywords.txt")
+    ap.add_argument("--skip-speaker", action="store_true", help="skip the Voice Lock speaker model")
     args = ap.parse_args()
     if not args.keywords_only:
         download_kws(config.KWS_MODEL_DIR, force=args.force)
         write_earcons()
+        if not args.skip_speaker:
+            download_speaker_model(config.SPEAKER_MODEL_DIR, force=args.force)
     write_keywords(config.KWS_MODEL_DIR)
     if args.offline:
         cache_offline()

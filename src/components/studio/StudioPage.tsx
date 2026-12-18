@@ -21,6 +21,8 @@ import { SimulatorBar } from './SimulatorBar';
 import { KeytermRibbon } from './KeytermRibbon';
 import { TeachingModePills } from './TeachingModePills';
 import { LectureNotesDrawer } from './LectureNotesDrawer';
+import { VoiceLockPill } from './VoiceLockPill';
+import { VoiceLockSetup } from './VoiceLockSetup';
 import type { StemNotice } from '../../hooks/useStemBrainEvents';
 import { cn } from '../../lib/cn';
 
@@ -285,6 +287,9 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
     setActiveTab('test');
   }, []);
 
+  // Voice Lock setup opens on entering the live Studio (skippable).
+  const [voiceSetupOpen, setVoiceSetupOpen] = useState(() => !!session.live);
+
   // Every new lecture_notes payload opens the drawer.
   useEffect(() => {
     if (stem.state.notesVersion > 0) setNotesOpen(true);
@@ -365,6 +370,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <VoiceModeSwitch mode={mode} onChange={onModeChange} />
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
+          {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
           <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
           <AnimatePresence>
             {stem.state.notes && (
@@ -538,7 +544,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
               </button>
             </div>
             <div className="min-h-0 flex-1">
-              <TelemetryHUD state={state} keytermsEnabled={session.keytermsEnabled} onToggleKeyterms={controls.setKeytermsEnabled} />
+              <TelemetryHUD state={state} keytermsEnabled={session.keytermsEnabled} onToggleKeyterms={controls.setKeytermsEnabled} voiceLock={live?.voiceLock} />
             </div>
           </motion.aside>
         )}
@@ -549,6 +555,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
 
       <NoticeToast notice={stem.state.notice} onDone={stem.dismissNotice} />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
+      {live && <VoiceLockSetup open={voiceSetupOpen} voiceLock={live.voiceLock} micId={session.selectedMicId} onClose={() => setVoiceSetupOpen(false)} />}
 
       <AnimatePresence>
         {ended && (

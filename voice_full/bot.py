@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import os
+import weakref
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 from loguru import logger
 
 load_dotenv(override=True)
 
+from fastapi import HTTPException  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
@@ -47,6 +51,7 @@ from pipecat.workers.runner import WorkerRunner  # noqa: E402
 
 import config  # noqa: E402
 from core import events  # noqa: E402
+from core import voice_lock as vl  # noqa: E402
 from core.session import VoiceSession  # noqa: E402
 from hooks import stem_sidecar  # noqa: E402
 from turn_controller import (  # noqa: E402
@@ -82,6 +87,118 @@ try:
     logger.info("NCERT + ExamBench syllabus guardrail preloaded")
 except Exception as _guard_exc:
     logger.warning(f"syllabus guardrail preload skipped: {_guard_exc}")
+
+# ---------------------------------------------------------------- Voice Lock API
+# Enrollment happens over plain HTTP before (or during) the call. Only the
+# L2-normalised speaker vector is kept, in RAM, under an ephemeral token; the
+# raw PCM is dropped as soon as the vector exists. Nothing is written to disk.
+_EMBEDDER: dict[str, Any] = {}  # {"e": SherpaSpeakerEmbedder | None}, loaded once
+# session_id -> session. VoiceSession is an (unhashable) dataclass, so key by id.
+_LIVE_SESSIONS: "weakref.WeakValueDictionary[str, VoiceSession]" = weakref.WeakValueDictionary()
+
+
+def get_embedder():
+    if "e" not in _EMBEDDER:
+        _EMBEDDER["e"] = vl.load_embedder()
+    return _EMBEDDER["e"]
+
+
+class EnrollRequest(BaseModel):
+    consent: Any = None  # must be exactly JSON `true`
+    sample_rate: int = config.SAMPLE_RATE
+    clips_pcm16_b64: list[str] = []
+
+
+class VoiceTestRequest(BaseModel):
+    token: str = ""
+    sample_rate: int = config.SAMPLE_RATE
+    clip_pcm16_b64: str = ""
+
+
+class ClearRequest(BaseModel):
+    token: str = ""
+
+
+def _require_embedder():
+    emb = get_embedder()
+    if emb is None:
+        raise HTTPException(503, "Voice Lock model not installed. Run `python setup_models.py`.")
+    return emb
+
+
+def _check_rate(sample_rate: int) -> None:
+    if sample_rate != config.SAMPLE_RATE:
+        raise HTTPException(400, f"sample_rate must be {config.SAMPLE_RATE}")
+
+
+@app.get("/api/voiceprint/status", include_in_schema=False)
+async def voiceprint_status():
+    return {"available": get_embedder() is not None, "threshold": config.VOICE_LOCK_THRESHOLD}
+
+
+@app.post("/api/voiceprint/enroll", include_in_schema=False)
+async def voiceprint_enroll(req: EnrollRequest):
+    if req.consent is not True:
+        raise HTTPException(400, "Explicit consent (consent: true) is required to create a voiceprint.")
+    _check_rate(req.sample_rate)
+    emb = _require_embedder()
+    vl.VOICEPRINTS.prune_expired(config.VOICEPRINT_TTL_S)
+
+    def _enroll(b64_clips: list[str]):
+        clips = [vl.decode_pcm16_b64(c) for c in b64_clips]
+        try:
+            return vl.compute_voiceprint(emb, clips, req.sample_rate)
+        finally:
+            for c in clips:
+                c.fill(0.0)  # raw PCM gone right after the vector exists
+            clips.clear()
+
+    try:
+        centroid, info = await asyncio.to_thread(_enroll, req.clips_pcm16_b64)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        req.clips_pcm16_b64 = []
+    token = vl.VOICEPRINTS.put(centroid, info["self_similarity"])
+    centroid.fill(0.0)
+    logger.info(f"voice lock: voiceprint enrolled in RAM ({info['clips_used']} clips, self-sim {info['self_similarity']})")
+    return {"token": token, **info}
+
+
+@app.post("/api/voiceprint/test", include_in_schema=False)
+async def voiceprint_test(req: VoiceTestRequest):
+    _check_rate(req.sample_rate)
+    emb = _require_embedder()
+    item = vl.VOICEPRINTS.get(req.token)
+    if item is None:
+        raise HTTPException(404, "Voiceprint not found (expired or deleted). Please enroll again.")
+
+    def _score(b64: str) -> float:
+        clip = vl.decode_pcm16_b64(b64, max_seconds=5.0)
+        try:
+            if len(clip) < int(0.5 * req.sample_rate):
+                raise ValueError("Test clip too short. Speak for about 2 seconds.")
+            return vl.cosine_similarity(emb.extract(clip, req.sample_rate), item[0])
+        finally:
+            clip.fill(0.0)
+
+    try:
+        score = round(await asyncio.to_thread(_score, req.clip_pcm16_b64), 3)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    thr = config.VOICE_LOCK_THRESHOLD
+    return {"score": score, "threshold": thr, "matched": score >= thr}
+
+
+@app.post("/api/voiceprint/clear", include_in_schema=False)
+async def voiceprint_clear(req: ClearRequest):
+    for s in list(_LIVE_SESSIONS.values()):
+        if req.token and s.voiceprint_token == req.token:
+            s.clear_voiceprint()
+            await s.emit_telemetry(wake_event="VOICEPRINT_DELETED")
+    deleted = vl.VOICEPRINTS.delete(req.token)
+    vl.VOICEPRINTS.prune_expired(config.VOICEPRINT_TTL_S)
+    return {"cleared": True, "existed": deleted}
 
 
 def build_spotter():
@@ -201,6 +318,9 @@ def tts_voice_for_lang(lang: str) -> str | None:
 async def run_bot(transport, runner_args: RunnerArguments):
     mode = _requested_mode["mode"]
     session = VoiceSession(mode=mode)
+    session.voice_lock.embedder = get_embedder()  # None -> All Voices only
+    _LIVE_SESSIONS[session.session_id] = session
+    vl.VOICEPRINTS.prune_expired(config.VOICEPRINT_TTL_S)
     logger.info(f"session {session.session_id} starting in MODE={mode}")
 
     gate = PrivacyWakeWordGate(session, build_spotter())
@@ -320,6 +440,8 @@ async def run_bot(transport, runner_args: RunnerArguments):
     @transport.event_handler("on_client_disconnected")
     async def _on_disconnected(transport, client):
         logger.info("client disconnected")
+        session.clear_voiceprint()  # voiceprint never outlives the call
+        _LIVE_SESSIONS.pop(session.session_id, None)
         _save_lecture_notes(session, brain)
         await runner.cancel()
 
