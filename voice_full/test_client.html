@@ -62,6 +62,7 @@
   <span id="mode" class="badge standby">mode: –</span>
   <span id="vad" class="badge standby">vad: –</span>
   <button id="vlToggle" class="badge lock-off" title="Toggle speaker lock (no reconnect)">🌐 All Voices</button>
+  <button id="tmToggle" class="badge lock-off" title='Say "Done" or press Space'>Terminator Mode: OFF</button>
   <span style="flex:1"></span>
   <button id="vlSetup">Setup / Enroll Voice</button>
   <button id="vlDelete" class="danger" hidden>Delete Voiceprint</button>
@@ -86,6 +87,20 @@
     </div>
     <div class="panel" style="margin-top:16px">
       <h2>Transcript</h2>
+      <div id="tmPanel" hidden style="margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid #3a5a40;background:#16241b">
+        <div id="tmStatus" style="font-size:13px;font-weight:600;color:#8fe3a1;margin-bottom:6px">
+          Terminator Mode active — take your time. Say "Done" (or हो गया / झालं / etc.) or press Space when ready.
+        </div>
+        <div style="font-size:14px;min-height:22px;margin-bottom:8px">
+          <span style="color:var(--dim);font-size:12px">Draft: </span>
+          <span id="tmDraft"></span>
+          <span id="tmPartial" class="partial"></span>
+        </div>
+        <div class="row">
+          <button id="tmSend" class="primary" disabled>Send now ("Done") [Space]</button>
+          <button id="tmCancel" disabled>Clear draft</button>
+        </div>
+      </div>
       <div class="transcript"><span id="final"></span> <span id="partial" class="partial"></span></div>
     </div>
     <div class="panel" style="margin-top:16px">
@@ -307,6 +322,7 @@ function onTelemetry(t) {
   if (t.final_transcript) $("final").textContent = t.final_transcript;
   $("partial").textContent = t.partial_transcript || "";
   onVoiceLockTelemetry(t);
+  onTerminatorTelemetry(t);
   if (t.wake_event && t.wake_event !== "VOICE_BLOCKED") log(`★ ${t.wake_event}`);
   if (t.error) log(`! ${t.error} ${JSON.stringify(t.error_detail || {})}`);
 }
@@ -551,6 +567,61 @@ fetch("/api/voiceprint/status").then((r) => r.json()).then((s) => {
   vlAvailable = !!s.available; $("vlUnavailable").hidden = vlAvailable; refreshVoiceLockUI();
 }).catch(() => {});
 renderNotice(); refreshVoiceLockUI(); openSetup();  // first launch: skippable setup
+
+// ---------------------------------------------------------------- Terminator ("Done") Mode
+let tmEnabled = false;
+let tmCanCommit = false;
+function refreshTerminatorUI(t = null) {
+  const btn = $("tmToggle");
+  btn.textContent = tmEnabled ? "Terminator Mode: ON" : "Terminator Mode: OFF";
+  btn.className = "badge " + (tmEnabled ? "active" : "lock-off");
+  const panel = $("tmPanel");
+  panel.hidden = !tmEnabled;
+  if (!tmEnabled) { tmCanCommit = false; return; }
+  const turnOpen = !!(t && t.terminator_turn_open);
+  const partial = (t && t.partial_transcript) || "";
+  const vad = (t && t.vad_state) || "IDLE";
+  const warn = !!(t && t.terminator_warning);
+  const rem = t && typeof t.terminator_remaining_s === "number" ? t.terminator_remaining_s : null;
+  tmCanCommit = turnOpen || Boolean(partial) || vad === "SPEAKING";
+  $("tmDraft").textContent = (t && t.terminator_draft) || "";
+  $("tmPartial").textContent = partial ? ` ${partial}` : "";
+  $("tmSend").disabled = !tmCanCommit;
+  $("tmCancel").disabled = !tmCanCommit;
+  const st = $("tmStatus");
+  if (warn && rem !== null) {
+    panel.style.borderColor = "#b58900";
+    panel.style.background = "#2a230e";
+    st.style.color = "#f6d365";
+    st.textContent = `Auto-sending in ${rem}s — say "Done" or press Space now.`;
+  } else {
+    panel.style.borderColor = "#3a5a40";
+    panel.style.background = "#16241b";
+    st.style.color = "#8fe3a1";
+    st.textContent = 'Terminator Mode active — take your time. Say "Done" (or हो गया / झालं / etc.) or press Space when ready.';
+  }
+}
+function onTerminatorTelemetry(t) {
+  if (t.terminator_mode === undefined) return;
+  tmEnabled = !!t.terminator_mode;
+  refreshTerminatorUI(t);
+}
+$("tmToggle").onclick = () => {
+  tmEnabled = !tmEnabled;
+  clientAction("set_terminator_mode", { enabled: tmEnabled });
+  refreshTerminatorUI();
+};
+$("tmSend").onclick = () => { if (tmCanCommit) clientAction("terminator_commit", {}); };
+$("tmCancel").onclick = () => { if (tmCanCommit) clientAction("terminator_cancel", {}); };
+window.addEventListener("keydown", (e) => {
+  if (!tmEnabled || !tmCanCommit) return;
+  const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+  const isInteractive = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON";
+  if ((e.code === "Space" && !isInteractive) || (e.code === "Enter" && (e.ctrlKey || e.metaKey))) {
+    e.preventDefault();
+    clientAction("terminator_commit", {});
+  }
+});
 
 $("connect").onclick = () => connect().catch((e) => { log(`connect failed: ${e}`); teardown(); });
 $("disconnect").onclick = teardown;

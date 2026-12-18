@@ -54,6 +54,20 @@ export interface VoiceLockInfo {
   pauseCallMic: (paused: boolean) => void;
 }
 
+/** Terminator Mode ("Done") state + actions (live `voice_full` transport). */
+export interface TerminatorModeInfo {
+  enabled: boolean;
+  turnOpen: boolean;
+  draft: string;
+  partial: string;
+  vadSpeaking: boolean;
+  remainingS: number | null;
+  warning: boolean;
+  setEnabled: (on: boolean) => void;
+  commit: () => void;
+  cancel: () => void;
+}
+
 /** Extra state + actions only the live `voice_full` transport has. */
 export interface LiveVoiceInfo {
   /** Privacy gate state from voice_full telemetry. */
@@ -70,6 +84,7 @@ export interface LiveVoiceInfo {
   /** Takes effect on the next connection (voice_full `set_mode`). */
   setBackendMode: (mode: 'cloud' | 'offline') => void;
   voiceLock: VoiceLockInfo;
+  terminatorMode: TerminatorModeInfo;
 }
 
 export interface VoiceSession {

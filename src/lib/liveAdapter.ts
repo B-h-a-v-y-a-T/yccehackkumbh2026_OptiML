@@ -32,6 +32,12 @@ export interface VoiceFullTelemetry {
   speaker_blocked_count?: number;
   speaker_verified?: boolean;
   speaker_reason?: string;
+  // Terminator Mode (additive fields)
+  terminator_mode?: boolean;
+  terminator_turn_open?: boolean;
+  terminator_draft?: string;
+  terminator_remaining_s?: number | null;
+  terminator_warning?: boolean;
   wake_event?: string;
   wake_keyword?: string;
   error?: string;

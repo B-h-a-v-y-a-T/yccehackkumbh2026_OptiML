@@ -49,6 +49,7 @@ class PrivacyWakeWordGate(FrameProcessor):
         self.on_set_mode = None  # optional async callback(mode: str)
         self.on_export_notes = None  # optional async callback(): Person 2 lecture notes
         self.on_follow_up = None  # optional async callback(text: str): UI chip / typed question
+        self.on_set_terminator_mode = None  # optional async callback(enabled: bool): live keyterm boost
 
     # ------------------------------------------------------------------ lifecycle
     async def _start(self) -> None:
@@ -161,6 +162,49 @@ class PrivacyWakeWordGate(FrameProcessor):
             mode = (data or {}).get("mode") if isinstance(data, dict) else None
             if mode in ("cloud", "offline") and self.on_set_mode is not None:
                 await self.on_set_mode(mode)
+        elif action == "set_terminator_mode":
+            enabled = bool((data or {}).get("enabled")) if isinstance(data, dict) else False
+            await self._set_terminator_mode(enabled)
+        elif action == "terminator_commit":
+            await self._terminator_commit()
+        elif action == "terminator_cancel":
+            await self._terminator_cancel()
+
+    # ------------------------------------------------------------------ terminator mode
+    async def _set_terminator_mode(self, enabled: bool) -> None:
+        from turn_controller import TerminatorCancelSignalFrame
+
+        self.session.terminator_mode = enabled
+        if not enabled:
+            self.session.clear_terminator_draft()
+            self.session.partial_transcript = ""
+            await self.push_frame(TerminatorCancelSignalFrame(), FrameDirection.DOWNSTREAM)
+        if self.on_set_terminator_mode is not None:
+            try:
+                await self.on_set_terminator_mode(enabled)
+            except Exception as e:
+                logger.warning(f"terminator keyterm boost failed: {e}")
+        logger.info(f"terminator mode: {'ON' if enabled else 'OFF'}")
+        await self.session.emit_telemetry(
+            wake_event="TERMINATOR_MODE_ON" if enabled else "TERMINATOR_MODE_OFF"
+        )
+
+    async def _terminator_commit(self) -> None:
+        from turn_controller import TerminatorCommitSignalFrame
+
+        if not self.session.terminator_mode:
+            return
+        await self.push_frame(
+            TerminatorCommitSignalFrame(reason="manual_button"),
+            FrameDirection.DOWNSTREAM,
+        )
+
+    async def _terminator_cancel(self) -> None:
+        from turn_controller import TerminatorCancelSignalFrame
+
+        self.session.clear_terminator_draft()
+        self.session.partial_transcript = ""
+        await self.push_frame(TerminatorCancelSignalFrame(), FrameDirection.DOWNSTREAM)
 
     # ------------------------------------------------------------------ voice lock
     async def _attach_voiceprint(self, token: Any) -> None:

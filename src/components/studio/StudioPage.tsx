@@ -18,6 +18,8 @@ import { TeachingModePills } from './TeachingModePills';
 import { LectureNotesDrawer } from './LectureNotesDrawer';
 import { VoiceLockPill } from './VoiceLockPill';
 import { VoiceLockSetup } from './VoiceLockSetup';
+import { TerminatorModePill } from './TerminatorModePill';
+import { TerminatorModeBanner } from './TerminatorModeBanner';
 import type { StemNotice } from '../../hooks/useStemBrainEvents';
 import { cn } from '../../lib/cn';
 
@@ -186,6 +188,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewP
           <VoiceModeSwitch mode={mode} onChange={onModeChange} />
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
+          {live && <TerminatorModePill terminatorMode={live.terminatorMode} />}
           <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
           <AnimatePresence>
             {stem.state.notes && (
@@ -242,6 +245,9 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewP
           selectedFollowUp={stem.state.suggestedFollowUp}
         />
       </div>
+
+      {/* ── Terminator Mode live draft panel ── */}
+      {live && <TerminatorModeBanner terminatorMode={live.terminatorMode} />}
 
       {/* ── Voice orb, centred below the board ── */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center">

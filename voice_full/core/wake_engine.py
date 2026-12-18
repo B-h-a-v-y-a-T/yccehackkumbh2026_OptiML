@@ -201,7 +201,7 @@ class WakeEngine:
         if self.session.session_state != events.ACTIVE_SESSION:
             return False
         now = time.monotonic() if now is None else now
-        if self.session.bot_speaking or self.session.user_speaking:
+        if self.session.bot_speaking or self.session.user_speaking or self.session.terminator_turn_open:
             self._last_activity = now
             return False
         return (now - self._last_activity) >= config.IDLE_SLEEP_SECONDS
