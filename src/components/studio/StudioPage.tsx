@@ -501,6 +501,9 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
             <CompanionCanvas
               card={state.card}
               cardVersion={state.cardVersion}
+              lastUiMorph={stem.state.lastUiMorph}
+              bargeInNonce={stem.state.bargeInNonce}
+              boardCommand={session.boardCommand}
               onRecoveryChoose={controls.chooseRecoveryOption}
               onStarter={controls.runStarter}
               cardLoading={stem.state.cardLoading}

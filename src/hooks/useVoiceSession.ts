@@ -583,9 +583,13 @@ export function useVoiceSession(): VoiceSession {
     [ask, connect, micDevices, selectedMicId, teardown],
   );
 
-  const simulatorOff = useCallback(() => notify('The simulator only runs in Demo mode', 'info'), [notify]);
+  const simulatorOff = useCallback(() => notify('Run in Demo mode (or ask aloud) to trigger simulator scripts', 'info'), [notify]);
   const simulator = useMemo<VoiceSession['simulator']>(
     () => ({
+      choreographLesson: () => ask("Explain Newton's Second Law with a solved example"),
+      rubRightSteps: simulatorOff,
+      solveDoubtInRubbed: () => ask('What if friction is 6 N?'),
+      wipeFullBoard: simulatorOff,
       hinglishDsaTurn: () => ask(LIVE_STARTER_QUESTIONS.dsa),
       marathiCircuitsTurn: () => ask(LIVE_STARTER_QUESTIONS.circuits),
       bigOPlotTurn: () => ask(LIVE_STARTER_QUESTIONS.bigO),

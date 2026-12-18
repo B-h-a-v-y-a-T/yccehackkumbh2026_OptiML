@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Cpu, FlaskConical, Mic, Languages, LineChart, NotebookText, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Waves, X, Zap } from 'lucide-react';
+import { Cpu, Eraser, FlaskConical, Mic, Languages, LineChart, NotebookText, PenLine, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Waves, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { VoiceSession } from '../../hooks/useMockVoiceSession';
@@ -17,6 +17,10 @@ interface Props {
 }
 
 const ACTIONS: Array<{ key: keyof VoiceSession['simulator']; label: string; icon: LucideIcon; tone: string }> = [
+  { key: 'choreographLesson', label: 'Play Full Chalkboard Choreography', icon: PenLine, tone: 'border-tomato/40 bg-tomato/10 hover:border-tomato [&_svg]:text-tomato' },
+  { key: 'rubRightSteps', label: 'Toggle Duster & Rub Right Steps', icon: Eraser, tone: 'border-tomato/30 hover:border-tomato/60 [&_svg]:text-tomato' },
+  { key: 'solveDoubtInRubbed', label: 'Solve Doubt in Rubbed Space', icon: Sparkles, tone: 'border-dusk/35 hover:border-dusk/65 [&_svg]:text-dusk' },
+  { key: 'wipeFullBoard', label: 'Full Board Duster Wipe', icon: Trash2, tone: 'hover:border-rose/50 [&_svg]:text-rose' },
   { key: 'hinglishDsaTurn', label: 'Keyterms + Code (python)', icon: Cpu, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
   { key: 'marathiCircuitsTurn', label: 'Formula · KVL + Misconception', icon: Languages, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
   { key: 'bigOPlotTurn', label: 'Mini Plot · n log n vs n²', icon: LineChart, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },

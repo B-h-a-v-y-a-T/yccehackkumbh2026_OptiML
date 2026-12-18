@@ -24,6 +24,7 @@ import { BIG_O_CARD, LECTURE_NOTES_MD, MODE_CYCLE, SCRIPTS, STALE_TEST_CARD } fr
 import type { TurnScript } from '../data/stemContent';
 import { useStemBrainEvents } from './useStemBrainEvents';
 import type { StemBrainEvents } from './useStemBrainEvents';
+import type { WhiteboardCommand } from '../components/whiteboard/ChoreographedWhiteboard';
 
 export interface MicDevice {
   id: string;
@@ -101,6 +102,14 @@ export interface VoiceSession {
     runStarter: (id: StarterId) => void;
   };
   simulator: {
+    /** Phase 1 -> 2 -> 3 Newton's 2nd Law chalkboard choreography. */
+    choreographLesson: () => void;
+    /** Toggle Duster & visually rub ONLY the right-side solved steps. */
+    rubRightSteps: () => void;
+    /** Solve "What if friction is 6 N?" inside the rubbed-out right space. */
+    solveDoubtInRubbed: () => void;
+    /** Full-board duster sweep animation to clear everything. */
+    wipeFullBoard: () => void;
     /** keyterms_update + code_highlight (python, follow_ups). */
     hinglishDsaTurn: () => void;
     bargeIn: () => void;
@@ -122,6 +131,8 @@ export interface VoiceSession {
   };
   /** Present only for the live voice_full transport (`useVoiceSession`). */
   live?: LiveVoiceInfo;
+  /** Declarative whiteboard trigger (duster rub / full wipe). */
+  boardCommand?: WhiteboardCommand | null;
 }
 
 const MIC_DEVICES: MicDevice[] = [
@@ -155,6 +166,8 @@ export function useMockVoiceSession(): VoiceSession {
   const [keytermsEnabled, setKeytermsEnabledState] = useState(true);
   const [noiseFloorDb, setNoiseFloorDb] = useState(QUIET_FLOOR);
   const [selectedMicId, setSelectedMicId] = useState(MIC_DEVICES[0].id);
+  const [boardCommand, setBoardCommand] = useState<WhiteboardCommand | null>(null);
+  const cmdSeq = useRef(0);
 
   const levelRef = useRef(0);
   const stateRef = useRef(state);
@@ -373,6 +386,116 @@ export function useMockVoiceSession(): VoiceSession {
 
   const simulator = useMemo<VoiceSession['simulator']>(
     () => ({
+      choreographLesson: () => {
+        ensureLive();
+        setNoiseFloorDb(QUIET_FLOOR);
+        cancelTurn(serverTurn.current);
+        const turn = ++serverTurn.current;
+        const query = "Explain Newton's Second Law with a solved example";
+        emit({ type: 'telemetry', turn_id: turn, vad: 'SPEAKING', language: 'en-IN' });
+        at(turn, 100, () => emit({ type: 'telemetry', turn_id: turn, partial_transcript: "Explain Newton's Second Law" }));
+        at(turn, 260, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: query }));
+        at(turn, 320, () => {
+          emit({
+            type: 'keyterms_update',
+            turn_id: turn,
+            topic: 'classical_mechanics',
+            keyterms: ["Newton's Second Law", 'Net Force', 'Acceleration', 'Mass', 'Vector', 'Inertia'],
+          });
+          emit({
+            type: 'ui_morph',
+            turn_id: turn,
+            action: 'choreograph_lesson',
+            target_zone: 'auto',
+            card: {
+              card_type: 'formula_card',
+              title: "Newton's Second Law of Motion",
+              latex: 'F_{\\text{net}} = m \\cdot a',
+              highlight_term: 'F_{\\text{net}}',
+              note: 'The acceleration of an object is directly proportional to the net force and inversely proportional to its mass.',
+              concept_breakdown:
+                'Force and acceleration are vectors in the exact same direction ($\\vec{F}_{\\text{net}} = m\\vec{a}$). Heavier mass $m$ resists change in motion, so for the same push, double the mass halves acceleration. Only the net unbalanced force changes velocity.',
+              solved_example: {
+                problem: 'A horizontal force of $36\\text{ N}$ pushes a $12\\text{ kg}$ crate on a smooth floor. Find its acceleration $a$ and speed after $4\\text{ s}$ starting from rest.',
+                steps: [
+                  'Identify given quantities: $F_{\\text{net}} = 36\\text{ N}$ and mass $m = 12\\text{ kg}$.',
+                  'Rearrange Newton’s Second Law: $a = \\frac{F_{\\text{net}}}{m}$.',
+                  'Substitute values: $a = \\frac{36}{12} = 3\\text{ m/s}^2$ along the push direction.',
+                  'Velocity after $4\\text{ s}$ from rest ($u = 0$): $v = u + at = 0 + 3(4) = 12\\text{ m/s}$.',
+                ],
+                answer: '$a = 3\\text{ m/s}^2$, speed after $4\\text{ s}$ is $12\\text{ m/s}$.',
+                difficulty: 'easy',
+              },
+              follow_ups: ['What if friction is 6 N?', 'Solve another question', 'Explain with an easier example'],
+              misconception_alert: null,
+            },
+          });
+          emit({ type: 'telemetry', turn_id: turn, ttfa_ms: 410 });
+          emit({ type: 'bot-started-speaking', turn_id: turn });
+          emit({
+            type: 'bot-tts-text',
+            turn_id: turn,
+            text: "Newton's second law says net force equals mass times acceleration. Pushing a 12 kg crate with 36 newtons accelerates it at 3 meters per second squared.",
+          });
+        });
+        at(turn, 2800, () => emit({ type: 'bot-stopped-speaking', turn_id: turn }));
+      },
+      rubRightSteps: () => {
+        ensureLive();
+        setBoardCommand({ nonce: ++cmdSeq.current, type: 'rub_zone', zoneId: 'right_steps' });
+        dispatch({ kind: 'sys_log', text: '🧽 Duster swept across right solved steps (formula preserved)' });
+      },
+      solveDoubtInRubbed: () => {
+        ensureLive();
+        setNoiseFloorDb(QUIET_FLOOR);
+        cancelTurn(serverTurn.current);
+        const turn = ++serverTurn.current;
+        const query = 'What if friction is 6 N?';
+        emit({ type: 'telemetry', turn_id: turn, vad: 'SPEAKING', language: 'en-IN' });
+        at(turn, 100, () => emit({ type: 'telemetry', turn_id: turn, partial_transcript: 'What if friction is' }));
+        at(turn, 240, () => emit({ type: 'telemetry', turn_id: turn, vad: 'SILENT', final_transcript: query }));
+        at(turn, 300, () => {
+          emit({
+            type: 'ui_morph',
+            turn_id: turn,
+            action: 'solve_in_rubbed',
+            target_zone: 'rubbed_slot',
+            card: {
+              card_type: 'formula_card',
+              title: 'With 6 N Friction',
+              latex: 'F_{\\text{net}} = F_{\\text{push}} - f_{\\text{friction}}',
+              highlight_term: 'f_{\\text{friction}}',
+              note: 'Friction opposes motion, reducing net unbalanced force on the crate.',
+              concept_breakdown: 'Subtract opposing $6\\text{ N}$ friction from $36\\text{ N}$ push before dividing by $12\\text{ kg}$.',
+              solved_example: {
+                problem: 'Doubt: What if kinetic friction $f = 6\\text{ N}$ opposes the $36\\text{ N}$ push on the $12\\text{ kg}$ crate?',
+                steps: [
+                  'Subtract opposing friction from push: $F_{\\text{net}} = 36\\text{ N} - 6\\text{ N} = 30\\text{ N}$.',
+                  'Apply Newton’s Second Law with $m = 12\\text{ kg}$: $a = \\frac{F_{\\text{net}}}{m} = \\frac{30}{12}$.',
+                  'Compute updated acceleration: $a = 2.5\\text{ m/s}^2$ (down from $3\\text{ m/s}^2$).',
+                ],
+                answer: '$F_{\\text{net}} = 30\\text{ N} \\Rightarrow a = 2.5\\text{ m/s}^2$.',
+                difficulty: 'easy',
+              },
+              follow_ups: ['What if mass doubles to 24 kg?', 'Solve another question', 'Explain with an easier example'],
+              misconception_alert: null,
+            },
+          });
+          emit({ type: 'telemetry', turn_id: turn, ttfa_ms: 360 });
+          emit({ type: 'bot-started-speaking', turn_id: turn });
+          emit({
+            type: 'bot-tts-text',
+            turn_id: turn,
+            text: 'Friction opposes the push, so net force becomes 36 minus 6, equal to 30 newtons. Divided by 12 kilograms, acceleration drops to 2.5 meters per second squared.',
+          });
+        });
+        at(turn, 2600, () => emit({ type: 'bot-stopped-speaking', turn_id: turn }));
+      },
+      wipeFullBoard: () => {
+        ensureLive();
+        setBoardCommand({ nonce: ++cmdSeq.current, type: 'wipe_full' });
+        dispatch({ kind: 'sys_log', text: '🧹 Full board duster wipe triggered' });
+      },
       hinglishDsaTurn: () => startTurn(SCRIPTS.dsa),
       marathiCircuitsTurn: () => startTurn(SCRIPTS.circuits),
       bigOPlotTurn: () => startTurn(SCRIPTS.bigO),
@@ -497,5 +620,6 @@ export function useMockVoiceSession(): VoiceSession {
     selectedMicId,
     controls,
     simulator,
+    boardCommand,
   };
 }

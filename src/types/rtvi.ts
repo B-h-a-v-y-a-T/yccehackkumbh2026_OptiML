@@ -1,3 +1,5 @@
+import type { WhiteboardAction, WhiteboardTargetZone } from './whiteboard';
+
 /**
  * STEMina server → client message contract.
  *
@@ -108,6 +110,8 @@ export interface StemBrainUiMorphMessage {
   type: 'ui_morph';
   turn_id: number;
   card: FormulaCard | CodeHighlightCard | MiniPlotCard;
+  target_zone?: WhiteboardTargetZone;
+  action?: WhiteboardAction;
 }
 
 export interface ModeUpdateMessage {
@@ -170,11 +174,13 @@ export interface RecoveryPromptCard {
 export type StemCard = StemBrainCard | RecoveryPromptCard;
 export type StemCardType = StemCard['card_type'];
 
-/** Superset `ui_morph` used by the local mock (adds the recovery prompt). */
+/** Superset `ui_morph` used by the local mock (adds the recovery prompt and optional spatial directives). */
 export interface UiMorphMessage {
   type: 'ui_morph';
   turn_id: number;
   card: StemCard;
+  target_zone?: WhiteboardTargetZone;
+  action?: WhiteboardAction;
 }
 
 // ─── Person 1 telemetry (unchanged) ─────────────────────────────────────────

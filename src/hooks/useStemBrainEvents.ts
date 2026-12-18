@@ -15,6 +15,7 @@ import { RTVIEvent } from '@pipecat-ai/client-js';
 import { usePipecatClient, useRTVIClientEvent } from '@pipecat-ai/client-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GuardrailDecision, StemCard, StemRoutedMessage, TeachingPersonality } from '../types/rtvi';
+import type { WhiteboardAction, WhiteboardTargetZone } from '../types/whiteboard';
 
 export interface GuardrailState {
   turnId: number;
@@ -55,6 +56,10 @@ export interface StemBrainState {
   suggestedFollowUp: string | null;
   notice: StemNotice | null;
   guardrail: GuardrailState | null;
+  /** Spatial whiteboard directive carried by the latest ui_morph. */
+  lastUiMorph: { turnId: number; targetZone?: WhiteboardTargetZone; action?: WhiteboardAction } | null;
+  /** Bumps on every user barge-in so active whiteboard pen strokes settle cleanly. */
+  bargeInNonce: number;
 }
 
 export interface StemBrainLogEntry {
@@ -77,6 +82,8 @@ export const initialStemBrainState: StemBrainState = {
   suggestedFollowUp: null,
   notice: null,
   guardrail: null,
+  lastUiMorph: null,
+  bargeInNonce: 0,
 };
 
 const PERSONALITIES: ReadonlySet<string> = new Set<TeachingPersonality>(['intuition', 'analogy', 'exam_shortcut', 'beginner', 'professor']);
@@ -256,8 +263,15 @@ export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemB
           log(msg.turn_id, `↻ keyterms_update "${msg.topic}" (${msg.keyterms.length} terms)`);
           break;
         case 'ui_morph':
-          setState((s) => ({ ...s, card: msg.card, cardVersion: s.cardVersion + 1, cardLoading: false, suggestedFollowUp: null }));
-          log(msg.turn_id, `◆ ui_morph → ${msg.card.card_type}`);
+          setState((s) => ({
+            ...s,
+            card: msg.card,
+            cardVersion: s.cardVersion + 1,
+            cardLoading: false,
+            suggestedFollowUp: null,
+            lastUiMorph: { turnId: msg.turn_id, targetZone: msg.target_zone, action: msg.action },
+          }));
+          log(msg.turn_id, `◆ ui_morph → ${msg.card.card_type}${msg.action ? ` (${msg.action})` : ''}`);
           break;
         case 'mode_update':
           setState((s) => ({ ...s, personality: msg.personality, socratic: msg.socratic }));
@@ -300,7 +314,11 @@ export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemB
   );
 
   const onUserStartedSpeaking = useCallback(() => {
-    setState((s) => (s.cardLoading ? { ...s, cardLoading: false } : s));
+    setState((s) => ({
+      ...s,
+      cardLoading: false,
+      bargeInNonce: s.bargeInNonce + 1,
+    }));
   }, []);
 
   const markCardPending = useCallback(() => {
