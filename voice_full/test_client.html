@@ -32,6 +32,26 @@
   pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12px/1.4 ui-monospace, monospace; color:#c9d1e3; }
   #log { height:220px; overflow:auto; }
   .card { background:#11141a; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  /* Voice Lock */
+  .lock-on { background:rgba(62,207,142,.15); color:var(--ok); border-color:rgba(62,207,142,.4); }
+  .lock-off { background:#232835; color:var(--dim); }
+  button.danger { color:var(--bad); border-color:rgba(243,18,96,.4); }
+  #vlModal { position:fixed; inset:0; background:rgba(5,6,9,.72); display:flex; align-items:center; justify-content:center; z-index:10; padding:16px; }
+  #vlModal[hidden] { display:none; }
+  .vl-card { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:min(620px, 100%); max-height:92vh; overflow:auto; padding:18px 20px; }
+  .vl-card h3 { margin:0 0 4px; font-size:17px; }
+  .vl-notice { background:#11141a; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; font-size:13px; }
+  .vl-notice p { margin:4px 0; }
+  .vl-notice b { color:var(--fg); }
+  .vl-lang button { padding:3px 10px; font-size:12px; }
+  .vl-lang button.sel { background:var(--acc); color:#0b0d12; }
+  .vl-clip { display:flex; align-items:center; gap:10px; margin:8px 0; background:#11141a; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .vl-clip .txt { flex:1; font-size:13px; }
+  .vl-clip .st { font-size:12px; color:var(--dim); min-width:70px; text-align:right; }
+  .vl-level { height:6px; background:#11141a; border-radius:3px; overflow:hidden; border:1px solid var(--line); }
+  .vl-level > div { height:100%; width:0; background:var(--ok); transition:width .05s; }
+  .vl-ok { color:var(--ok); font-weight:600; }
+  .vl-err { color:var(--bad); font-size:13px; min-height:18px; }
   @media (max-width: 900px) { main { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -41,7 +61,10 @@
   <span id="state" class="badge standby">DISCONNECTED</span>
   <span id="mode" class="badge standby">mode: –</span>
   <span id="vad" class="badge standby">vad: –</span>
+  <button id="vlToggle" class="badge lock-off" title="Toggle speaker lock (no reconnect)">🌐 All Voices</button>
   <span style="flex:1"></span>
+  <button id="vlSetup">Setup / Enroll Voice</button>
+  <button id="vlDelete" class="danger" hidden>Delete Voiceprint</button>
   <button id="connect" class="primary">Connect mic</button>
   <button id="disconnect" disabled>Disconnect</button>
 </header>
@@ -56,6 +79,9 @@
         <div class="metric"><div class="k">Cloud audio bytes</div><div class="v" id="bytes">0</div><div class="s" id="bytesNote">must stay 0 in standby</div></div>
         <div class="metric"><div class="k">Language</div><div class="v" id="lang">–</div><div class="s">auto-detected per turn</div></div>
         <div class="metric"><div class="k">Turn / keyterms</div><div class="v" id="turn">–</div><div class="s" id="ktCount">0 keyterms</div></div>
+        <div class="metric" style="grid-column:span 3"><div class="k">Voice lock</div>
+          <div class="v" id="vlMode" style="font-size:18px">All Voices</div>
+          <div class="s">match score <span id="vlScore">–</span> · <span id="vlBlocked">Blocked: 0</span> · <span id="vlNote">voiceprint: none</span></div></div>
       </div>
     </div>
     <div class="panel" style="margin-top:16px">
@@ -95,6 +121,52 @@
     </div>
   </section>
 </main>
+<div id="vlModal" role="dialog" aria-modal="true" aria-labelledby="vlTitle">
+  <div class="vl-card">
+    <h3 id="vlTitle">Voice setup</h3>
+    <div style="color:var(--dim);font-size:13px">Optional. Lock Edi to your voice so it ignores other people in a noisy room, or skip and let Edi answer anyone.</div>
+    <div id="vlUnavailable" class="vl-err" hidden>Voice Lock model not installed on the server (run <code>python setup_models.py</code>). All Voices mode only.</div>
+
+    <div id="vlStepConsent">
+      <div class="row vl-lang" style="margin-top:12px;align-items:center">
+        <span style="color:var(--dim);font-size:12px">Notice language:</span>
+        <button data-vllang="en" class="sel">English</button><button data-vllang="hi">हिंदी</button><button data-vllang="mr">मराठी</button>
+      </div>
+      <div class="vl-notice" id="vlNotice"></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="vlConsent" style="margin-top:3px">
+        <span id="vlConsentText"></span>
+      </label>
+      <div style="margin-top:10px">
+        <div class="vl-level"><div id="vlLevel"></div></div>
+        <div class="vl-clip"><div class="txt"><b>Clip 1 (Hinglish):</b> “Edi, aaj hum Dijkstra aur Kirchhoff ka voltage law padhenge.”</div><span class="st" id="vlSt0">–</span><button data-vlrec="0" disabled>Record 3 s</button></div>
+        <div class="vl-clip"><div class="txt"><b>Clip 2 (English):</b> “Please explain eigenvalues and Big-O complexity clearly.”</div><span class="st" id="vlSt1">–</span><button data-vlrec="1" disabled>Record 3 s</button></div>
+      </div>
+      <div class="vl-err" id="vlErr"></div>
+      <div class="row" style="justify-content:space-between;margin-top:6px">
+        <button id="vlSkip">Skip — Use All Voices Mode</button>
+        <button id="vlEnroll" class="primary" disabled>Create voiceprint</button>
+      </div>
+    </div>
+
+    <div id="vlStepDone" hidden>
+      <p class="vl-ok" style="margin:14px 0 4px">✔ Voiceprint Active (RAM Only)</p>
+      <div style="color:var(--dim);font-size:13px">Self-consistency: <span id="vlSelf">–</span>. Raw audio already discarded; the voiceprint disappears when you delete it or end the call.</div>
+      <div id="vlWarn" class="vl-err"></div>
+      <div class="row" style="align-items:center;margin-top:10px">
+        <button id="vlTest">Test Mic (2s)</button>
+        <span id="vlTestOut" style="color:var(--dim);font-size:13px"></span>
+      </div>
+      <div class="row" style="justify-content:space-between;margin-top:14px">
+        <button id="vlRedo">Re-record</button>
+        <div class="row">
+          <button id="vlCloseAll">Use All Voices for now</button>
+          <button id="vlStart" class="primary">Start Tutoring (My Voice Only)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <audio id="botAudio" autoplay playsinline></audio>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -234,7 +306,8 @@ function onTelemetry(t) {
   $("ktCount").textContent = `${t.active_keyterm_count} keyterms`;
   if (t.final_transcript) $("final").textContent = t.final_transcript;
   $("partial").textContent = t.partial_transcript || "";
-  if (t.wake_event) log(`★ ${t.wake_event}`);
+  onVoiceLockTelemetry(t);
+  if (t.wake_event && t.wake_event !== "VOICE_BLOCKED") log(`★ ${t.wake_event}`);
   if (t.error) log(`! ${t.error} ${JSON.stringify(t.error_detail || {})}`);
 }
 function onDataMessage(raw) {
@@ -251,7 +324,14 @@ async function connect() {
   });
   pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
   dc = pc.createDataChannel("chat", { ordered: true });
-  dc.onopen = () => { rtviSend("client-ready", { version: "1.0.0", about: { library: "edi-test-client" } }); log("data channel open"); };
+  dc.onopen = () => {
+    rtviSend("client-ready", { version: "1.0.0", about: { library: "edi-test-client" } }); log("data channel open");
+    if (voiceprintToken) {
+      clientAction("attach_voiceprint", { token: voiceprintToken });  // token sent, never the audio
+      tokenAttached = true;
+      if (!wantLock) clientAction("set_voice_lock", { enabled: false });
+    }
+  };
   dc.onmessage = (e) => onDataMessage(e.data);
   pc.ontrack = (e) => { if (e.track.kind === "audio") audioEl.srcObject = e.streams[0] || new MediaStream([e.track]); };
   pc.onconnectionstatechange = () => {
@@ -280,10 +360,198 @@ function teardown() {
   localStream && localStream.getTracks().forEach((t) => t.stop());
   pc = dc = localStream = null;
   latestTurnId = 0;  // new server session restarts turn ids
+  if (tokenAttached) { forgetVoiceprint("call ended: voiceprint erased from server RAM"); }
   $("connect").disabled = false; $("disconnect").disabled = true;
   document.querySelectorAll("[data-action],[data-mode]").forEach((b) => (b.disabled = true));
   $("state").textContent = "DISCONNECTED"; $("state").className = "badge standby";
 }
+// ---------------------------------------------------------------- Voice Lock
+// The voiceprint token lives ONLY in this JS variable (never localStorage):
+// reload or close the tab and it is gone; the server also wipes it on disconnect.
+let voiceprintToken = null, tokenAttached = false, wantLock = false, vlLang = "en";
+const vlClips = [null, null];
+const VL_NOTICE = {
+  en: { title: "Voice Sample Notice",
+    what: ["What", "Two short (~3 second) voice samples are turned into a mathematical speaker vector — a list of numbers, not a recording."],
+    purpose: ["Purpose", "Only to recognise your voice so Edi ignores other speakers in a noisy room."],
+    privacy: ["Privacy", "Computed 100% locally on this device and kept only in temporary memory (RAM). The raw audio is discarded immediately. Nothing is written to disk or uploaded to any cloud."],
+    control: ["Control", "Optional. Skip it, switch to All Voices any time, or click Delete Voiceprint / close the tab to erase it immediately."],
+    consent: "I consent to Edi processing my voice sample locally in RAM solely for speaker verification during this session." },
+  hi: { title: "आवाज़ नमूना सूचना",
+    what: ["क्या", "आपकी आवाज़ के दो छोटे (~3 सेकंड) नमूनों को एक गणितीय स्पीकर वेक्टर में बदला जाता है — यह संख्याओं की सूची है, रिकॉर्डिंग नहीं।"],
+    purpose: ["उद्देश्य", "केवल आपकी आवाज़ पहचानने के लिए, ताकि शोर वाले कमरे में Edi दूसरों की आवाज़ को अनदेखा करे।"],
+    privacy: ["गोपनीयता", "यह 100% इसी डिवाइस पर बनता है और केवल अस्थायी मेमोरी (RAM) में रहता है। मूल ऑडियो तुरंत हटा दिया जाता है। कुछ भी डिस्क पर सेव नहीं होता और न ही किसी क्लाउड पर अपलोड होता है।"],
+    control: ["नियंत्रण", "यह वैकल्पिक है। आप इसे छोड़ सकते हैं, कभी भी All Voices पर जा सकते हैं, या Delete Voiceprint दबाकर / टैब बंद करके इसे तुरंत मिटा सकते हैं।"],
+    consent: "मैं सहमति देता/देती हूँ कि Edi इस सत्र के दौरान केवल स्पीकर सत्यापन के लिए मेरी आवाज़ के नमूने को स्थानीय रूप से RAM में प्रोसेस करे।" },
+  mr: { title: "आवाज नमुना सूचना",
+    what: ["काय", "तुमच्या आवाजाचे दोन छोटे (~3 सेकंद) नमुने एका गणितीय स्पीकर व्हेक्टरमध्ये रूपांतरित केले जातात — ही संख्यांची यादी आहे, रेकॉर्डिंग नाही."],
+    purpose: ["उद्देश", "फक्त तुमचा आवाज ओळखण्यासाठी, जेणेकरून गोंगाटाच्या खोलीत Edi इतरांच्या आवाजाकडे दुर्लक्ष करेल."],
+    privacy: ["गोपनीयता", "हे 100% याच डिव्हाइसवर तयार होते आणि फक्त तात्पुरत्या मेमरीत (RAM) राहते. मूळ ऑडिओ लगेच काढून टाकला जातो. काहीही डिस्कवर सेव्ह होत नाही किंवा कोणत्याही क्लाउडवर अपलोड होत नाही."],
+    control: ["नियंत्रण", "हे ऐच्छिक आहे. तुम्ही हे वगळू शकता, कधीही All Voices वर जाऊ शकता, किंवा Delete Voiceprint दाबून / टॅब बंद करून ते लगेच पुसू शकता."],
+    consent: "या सत्रादरम्यान केवळ स्पीकर पडताळणीसाठी Edi ने माझ्या आवाजाचा नमुना स्थानिक पातळीवर RAM मध्ये प्रोसेस करण्यास मी संमती देतो/देते." },
+};
+function renderNotice() {
+  const n = VL_NOTICE[vlLang];
+  $("vlNotice").innerHTML = `<p><b>${esc(n.title)}</b></p>` +
+    ["what", "purpose", "privacy", "control"].map((k) => `<p><b>${esc(n[k][0])}:</b> ${esc(n[k][1])}</p>`).join("");
+  $("vlConsentText").textContent = n.consent;
+  document.querySelectorAll("[data-vllang]").forEach((b) => b.classList.toggle("sel", b.dataset.vllang === vlLang));
+}
+document.querySelectorAll("[data-vllang]").forEach((b) => (b.onclick = () => { vlLang = b.dataset.vllang; renderNotice(); }));
+
+let vlAvailable = true;
+function refreshVoiceLockUI() {
+  const consent = $("vlConsent").checked;
+  document.querySelectorAll("[data-vlrec]").forEach((b) => (b.disabled = !consent || !vlAvailable || recording));
+  $("vlEnroll").disabled = !consent || !vlAvailable || recording || vlClips.some((c) => !c);
+  const locked = !!voiceprintToken && wantLock;
+  $("vlToggle").textContent = locked ? "🔒 My Voice Only" : "🌐 All Voices";
+  $("vlToggle").className = "badge " + (locked ? "lock-on" : "lock-off");
+  $("vlDelete").hidden = !voiceprintToken;
+  $("vlNote").textContent = voiceprintToken ? "voiceprint: in RAM" : "voiceprint: none";
+  if (!dc || dc.readyState !== "open") $("vlMode").textContent = locked ? "Locked (pending call)" : "All Voices";
+}
+$("vlConsent").onchange = refreshVoiceLockUI;
+function openSetup() {
+  $("vlStepConsent").hidden = !!voiceprintToken; $("vlStepDone").hidden = !voiceprintToken;
+  $("vlErr").textContent = ""; $("vlModal").hidden = false; refreshVoiceLockUI();
+}
+function closeSetup() { $("vlModal").hidden = true; }
+
+// --- mic capture -> 16 kHz mono int16 -> base64 (same mic processing as the call)
+let recording = false;
+async function captureClip(seconds, onLevel) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+  });
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  const chunks = [];
+  proc.onaudioprocess = (e) => {
+    const x = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(x));
+    let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i];
+    onLevel && onLevel(Math.sqrt(s / x.length));
+  };
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  await new Promise((r) => setTimeout(r, seconds * 1000));
+  proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop());
+  const rate = ctx.sampleRate; await ctx.close(); onLevel && onLevel(0);
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const all = new Float32Array(total); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  return toPcm16Base64(resampleTo16k(all, rate));
+}
+function resampleTo16k(x, rate) {
+  if (rate === 16000) return x;
+  const ratio = rate / 16000, n = Math.floor(x.length / ratio), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {  // box-filter average: cheap anti-aliasing for speech
+    const a = Math.floor(i * ratio), b = Math.min(x.length, Math.floor((i + 1) * ratio));
+    let s = 0; for (let j = a; j < b; j++) s += x[j]; out[i] = s / Math.max(1, b - a);
+  }
+  return out;
+}
+function toPcm16Base64(f32) {
+  const buf = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) buf[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
+  const bytes = new Uint8Array(buf.buffer); let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const setLevel = (v) => { $("vlLevel").style.width = `${Math.min(100, v * 600)}%`; };
+async function countdown(el) { for (const n of ["3", "2", "1"]) { el.textContent = `in ${n}…`; await new Promise((r) => setTimeout(r, 600)); } }
+
+document.querySelectorAll("[data-vlrec]").forEach((b) => (b.onclick = async () => {
+  const i = +b.dataset.vlrec, st = $(`vlSt${i}`);
+  recording = true; refreshVoiceLockUI(); $("vlErr").textContent = "";
+  try {
+    await countdown(st);
+    const t0 = performance.now();
+    const tick = setInterval(() => { st.textContent = `● ${(3.2 - (performance.now() - t0) / 1000).toFixed(1)} s`; }, 100);
+    try { vlClips[i] = await captureClip(3.2, setLevel); } finally { clearInterval(tick); }
+    st.textContent = "✔ ready";
+  } catch (e) { st.textContent = "–"; $("vlErr").textContent = `Mic error: ${e.message || e}`; }
+  recording = false; refreshVoiceLockUI();
+}));
+
+async function postJSON(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+  return data;
+}
+$("vlEnroll").onclick = async () => {
+  $("vlEnroll").disabled = true; $("vlErr").textContent = "creating voiceprint…";
+  try {
+    const res = await postJSON("/api/voiceprint/enroll", { consent: $("vlConsent").checked === true, sample_rate: 16000, clips_pcm16_b64: vlClips });
+    vlClips[0] = vlClips[1] = null;  // drop the browser-side audio too
+    $("vlSt0").textContent = $("vlSt1").textContent = "–";
+    if (voiceprintToken && voiceprintToken !== res.token) postJSON("/api/voiceprint/clear", { token: voiceprintToken }).catch(() => {});
+    voiceprintToken = res.token; tokenAttached = false; wantLock = true;
+    $("vlSelf").textContent = res.self_similarity.toFixed(2); $("vlWarn").textContent = res.warning || "";
+    $("vlTestOut").textContent = ""; $("vlErr").textContent = "";
+    $("vlStepConsent").hidden = true; $("vlStepDone").hidden = false;
+    log(`🔒 voiceprint created in RAM (self-sim ${res.self_similarity.toFixed(2)})`);
+    if (dc && dc.readyState === "open") { clientAction("attach_voiceprint", { token: voiceprintToken }); tokenAttached = true; }
+  } catch (e) { $("vlErr").textContent = e.message; }
+  refreshVoiceLockUI();
+};
+$("vlTest").onclick = async () => {
+  $("vlTest").disabled = true; $("vlTestOut").textContent = "speak now…";
+  try {
+    const clip = await captureClip(2.0, setLevel);
+    const r = await postJSON("/api/voiceprint/test", { token: voiceprintToken, sample_rate: 16000, clip_pcm16_b64: clip });
+    $("vlTestOut").innerHTML = `score <b class="${r.matched ? "good" : "badv"}">${r.score.toFixed(2)}</b> / threshold ${r.threshold.toFixed(2)} → ${r.matched ? "match ✔" : "no match ✖"}`;
+  } catch (e) { $("vlTestOut").textContent = e.message; if (/not found/i.test(e.message)) forgetVoiceprint("voiceprint expired"); }
+  $("vlTest").disabled = false;
+};
+$("vlRedo").onclick = () => { $("vlStepDone").hidden = true; $("vlStepConsent").hidden = false; refreshVoiceLockUI(); };
+$("vlSkip").onclick = () => { vlClips[0] = vlClips[1] = null; wantLock = false; setLock(false); closeSetup(); log("voice setup skipped: All Voices mode"); };
+$("vlCloseAll").onclick = () => { setLock(false); closeSetup(); };
+$("vlStart").onclick = () => {
+  setLock(true); closeSetup();
+  if (!pc) connect().catch((e) => { log(`connect failed: ${e}`); teardown(); });
+};
+$("vlSetup").onclick = openSetup;
+$("vlToggle").onclick = () => {
+  if (!voiceprintToken) { openSetup(); return; }
+  setLock(!wantLock);
+};
+$("vlDelete").onclick = async () => {
+  const token = voiceprintToken;
+  if (dc && dc.readyState === "open") clientAction("clear_voiceprint", {});
+  if (token) await postJSON("/api/voiceprint/clear", { token }).catch(() => {});
+  forgetVoiceprint("voiceprint deleted");
+};
+function setLock(on) {
+  wantLock = !!on && !!voiceprintToken;
+  if (dc && dc.readyState === "open" && voiceprintToken) clientAction("set_voice_lock", { enabled: wantLock });
+  refreshVoiceLockUI();
+}
+function forgetVoiceprint(why) {
+  if (!voiceprintToken) return;
+  voiceprintToken = null; tokenAttached = false; wantLock = false;
+  $("vlStepDone").hidden = true; $("vlStepConsent").hidden = false;
+  log(`🗑 ${why}`); refreshVoiceLockUI();
+}
+function onVoiceLockTelemetry(t) {
+  if (t.voice_lock_enabled === undefined) return;  // older server
+  $("vlMode").textContent = t.voice_lock_enabled ? "🔒 Locked" : (t.voiceprint_enrolled ? "All Voices (voiceprint kept)" : "All Voices");
+  $("vlBlocked").textContent = `Blocked: ${t.speaker_blocked_count || 0}`;
+  if (t.speaker_score != null) {
+    $("vlScore").textContent = t.speaker_score.toFixed(2);
+    $("vlScore").className = t.speaker_verified === false ? "badv" : "good";
+  }
+  if (t.wake_event === "VOICE_BLOCKED") log(`🔒 BLOCKED non-enrolled voice (score ${t.speaker_score != null ? t.speaker_score.toFixed(2) : "?"})`);
+  if (t.wake_event === "VOICEPRINT_NOT_FOUND") forgetVoiceprint("server no longer has this voiceprint (expired); enroll again");
+  if (t.wake_event === "VOICE_LOCK_UNAVAILABLE") log("voice lock unavailable on server: All Voices");
+}
+fetch("/api/voiceprint/status").then((r) => r.json()).then((s) => {
+  vlAvailable = !!s.available; $("vlUnavailable").hidden = vlAvailable; refreshVoiceLockUI();
+}).catch(() => {});
+renderNotice(); refreshVoiceLockUI(); openSetup();  // first launch: skippable setup
+
 $("connect").onclick = () => connect().catch((e) => { log(`connect failed: ${e}`); teardown(); });
 $("disconnect").onclick = teardown;
 document.querySelectorAll("[data-action]").forEach((b) => (b.onclick = () => clientAction(b.dataset.action)));

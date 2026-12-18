@@ -31,6 +31,29 @@ export interface MicDevice {
 
 export type StarterId = 'dsa' | 'circuits' | 'bigO';
 
+/** Voice Lock (local speaker verification) state + actions for the live session. */
+export interface VoiceLockInfo {
+  /** Server has the speaker model (null = not checked yet / backend unreachable). */
+  available: boolean | null;
+  /** A voiceprint exists in server RAM for this tab (token held in memory only). */
+  enrolled: boolean;
+  /** My Voice Only (true) vs All Voices (false), as the student chose it. */
+  locked: boolean;
+  /** What the server last reported it is enforcing. */
+  serverLocked: boolean;
+  selfSimilarity: number | null;
+  /** Latest cosine match score of a spoken turn. */
+  score: number | null;
+  verified: boolean | null;
+  blocked: number;
+  enroll: (consent: boolean, clips: string[]) => Promise<{ selfSimilarity: number; warning?: string }>;
+  test: (clip: string) => Promise<{ score: number; threshold: number; matched: boolean }>;
+  setLocked: (on: boolean) => void;
+  remove: () => Promise<void>;
+  /** Mute the call mic while recording samples, so they don't reach the tutor. */
+  pauseCallMic: (paused: boolean) => void;
+}
+
 /** Extra state + actions only the live `voice_full` transport has. */
 export interface LiveVoiceInfo {
   /** Privacy gate state from voice_full telemetry. */
@@ -46,6 +69,7 @@ export interface LiveVoiceInfo {
   exportNotes: () => void;
   /** Takes effect on the next connection (voice_full `set_mode`). */
   setBackendMode: (mode: 'cloud' | 'offline') => void;
+  voiceLock: VoiceLockInfo;
 }
 
 export interface VoiceSession {

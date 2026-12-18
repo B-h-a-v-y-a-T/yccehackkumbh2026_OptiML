@@ -21,6 +21,7 @@ import config
 from core import events
 from core.metrics_log import MetricsLogger
 from core.text_utils import clean_keyterms
+from core.voice_lock import VOICEPRINTS, VoiceLockCollector, VoiceLockEngine
 
 EmitFn = Callable[[dict[str, Any]], Awaitable[None]]
 AudioFn = Callable[[bytes], Awaitable[None]]
@@ -61,6 +62,10 @@ class VoiceSession:
     last_barge_in_ms: float | None = None
     epoch_final_count: int = 0  # meaningful finals since the last wake
     metrics: MetricsLogger = field(default_factory=MetricsLogger)
+    # Voice Lock (RAM only): engine + live collector + the attached store token.
+    voice_lock: VoiceLockEngine = field(default_factory=VoiceLockEngine)
+    voice_collector: VoiceLockCollector | None = None
+    voiceprint_token: str | None = None
 
     # --- turn fencing (private) ---
     _turn_id: int = 0
@@ -78,6 +83,12 @@ class VoiceSession:
     _emit: EmitFn = _noop_emit
     _play_audio: AudioFn = _noop_audio
     _flush_hooks: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _blocked_turn: int = -1  # turn whose only final was a blocked (non-enrolled) voice
+    _allowed_turn: int = -1  # turn that already has an accepted final
+
+    def __post_init__(self) -> None:
+        if self.voice_collector is None:
+            self.voice_collector = VoiceLockCollector(self.voice_lock)
 
     # ------------------------------------------------------------- wiring
     def set_emitter(self, fn: EmitFn) -> None:
@@ -151,6 +162,10 @@ class VoiceSession:
             final_transcript=self.final_transcript,
             cloud_audio_bytes_sent=self.cloud_audio_bytes_sent,
             active_keyterm_count=len(self.active_keyterms),
+            voice_lock_enabled=self.voice_lock.is_active_lock,
+            voiceprint_enrolled=self.voice_lock.enrolled,
+            speaker_score=self.voice_lock.last_score,
+            speaker_blocked_count=self.voice_lock.blocked_count,
             **extra,
         )
 
@@ -205,10 +220,16 @@ class VoiceSession:
         now = time.perf_counter() if now is None else now
         with self._lock:
             self._user_speaking = False
-            self._ttfa_start = now
-            self._ttfa_turn = self._turn_id
-            self._response_turn = self._turn_id
-        self.vad_state = events.VAD_SILENT
+            blocked = self._blocked_turn == self._turn_id
+            if blocked:
+                # Only a blocked bystander spoke this turn: no answer is coming,
+                # so don't mark a response as pending (that would defer VAD).
+                self._ttfa_start = None
+            else:
+                self._ttfa_start = now
+                self._ttfa_turn = self._turn_id
+                self._response_turn = self._turn_id
+        self.vad_state = events.VAD_IDLE if blocked else events.VAD_SILENT
         await self.emit_telemetry()
 
     def allow_tts_audio(self) -> bool:
@@ -298,6 +319,46 @@ class VoiceSession:
         rec.transcript = (rec.transcript + " " + text).strip() if rec.transcript else text
         rec.detected_language = self.detected_language
         await self.emit_telemetry()
+
+    # ------------------------------------------------------------- voice lock
+    def mark_turn_blocked(self) -> None:
+        """A final from a non-enrolled voice was dropped: nothing will answer it."""
+        with self._lock:
+            if self._allowed_turn == self._turn_id:
+                return  # the enrolled speaker already asked something this turn
+            self._blocked_turn = self._turn_id
+            if self._ttfa_turn == self._turn_id:
+                self._ttfa_start = None
+            speaking = self._user_speaking
+        self.partial_transcript = ""  # never show a blocked voice's words
+        if not speaking:
+            self.vad_state = events.VAD_IDLE  # UI: not "waiting for the tutor"
+
+    def mark_turn_allowed(self) -> None:
+        with self._lock:
+            self._allowed_turn = self._turn_id
+            if self._blocked_turn == self._turn_id:
+                self._blocked_turn = -1
+
+    def attach_voiceprint(self, token: str) -> bool:
+        item = VOICEPRINTS.get(token)
+        if item is None:
+            return False
+        embedding, _, self_sim = item
+        if self.voiceprint_token and self.voiceprint_token != token:
+            VOICEPRINTS.delete(self.voiceprint_token)
+        self.voice_lock.attach(embedding, self_sim)
+        self.voiceprint_token = token
+        VOICEPRINTS.mark_attached(token)
+        return True
+
+    def clear_voiceprint(self) -> None:
+        """Erase the voiceprint from this session AND the RAM store."""
+        self.voice_lock.clear()
+        if self.voice_collector is not None:
+            self.voice_collector.reset()
+        VOICEPRINTS.delete(self.voiceprint_token)
+        self.voiceprint_token = None
 
     # ------------------------------------------------------------- jsonl
     def write_turn(self, turn_id: int, false_trigger_flag: bool = False) -> dict | None:

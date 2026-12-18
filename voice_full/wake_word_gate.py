@@ -24,7 +24,7 @@ import config
 from core import events
 from core.earcons import load_earcons
 from core.session import VoiceSession
-from core.wake_engine import KeywordSpotter, WakeEngine
+from core.wake_engine import KeywordSpotter, WakeEngine, pcm16_to_float32, rms
 
 try:
     from pipecat.processors.frameworks.rtvi.frames import RTVIClientMessageFrame
@@ -96,7 +96,19 @@ class PrivacyWakeWordGate(FrameProcessor):
         res = self.engine.process(frame.audio)
         if res.woke:
             await self._on_wake(res.keyword or "EDI")
+        # Voice Lock: copy forwarded (post-wake) 16 kHz speech into the RAM
+        # collector; it verifies in a worker thread while the user still talks.
+        # All Voices mode skips this entirely (0 CPU).
+        lock_on = (
+            res.forward
+            and self.session.voice_lock.is_active_lock
+            and frame.sample_rate == config.SAMPLE_RATE
+            and frame.num_channels == 1
+        )
         for chunk in res.forward:
+            if lock_on:
+                samples = pcm16_to_float32(chunk)
+                self.session.voice_collector.feed(samples, rms(samples))
             if chunk is frame.audio:
                 await self.push_frame(frame)
             else:
@@ -135,7 +147,40 @@ class PrivacyWakeWordGate(FrameProcessor):
             text = (data or {}).get("text") if isinstance(data, dict) else None
             if isinstance(text, str) and text.strip() and self.on_follow_up is not None:
                 await self.on_follow_up(text.strip()[:500])
+        elif action == "attach_voiceprint":
+            token = (data or {}).get("token") if isinstance(data, dict) else None
+            await self._attach_voiceprint(token)
+        elif action == "set_voice_lock":
+            enabled = (data or {}).get("enabled") if isinstance(data, dict) else None
+            await self._set_voice_lock(bool(enabled))
+        elif action == "clear_voiceprint":
+            self.session.clear_voiceprint()
+            logger.info("voice lock: voiceprint deleted from RAM; All Voices mode")
+            await self.session.emit_telemetry(wake_event="VOICEPRINT_DELETED")
         elif action == "set_mode":
             mode = (data or {}).get("mode") if isinstance(data, dict) else None
             if mode in ("cloud", "offline") and self.on_set_mode is not None:
                 await self.on_set_mode(mode)
+
+    # ------------------------------------------------------------------ voice lock
+    async def _attach_voiceprint(self, token: Any) -> None:
+        if not isinstance(token, str) or not self.session.attach_voiceprint(token):
+            logger.warning("voice lock: attach_voiceprint with unknown/expired token")
+            await self.session.emit_telemetry(wake_event="VOICEPRINT_NOT_FOUND")
+            return
+        if not self.session.voice_lock.available:
+            await self.session.emit_telemetry(wake_event="VOICE_LOCK_UNAVAILABLE")
+            return
+        self.session.voice_collector.reset()
+        logger.info("voice lock: voiceprint attached; My Voice Only")
+        await self.session.emit_telemetry(wake_event="VOICEPRINT_ATTACHED")
+
+    async def _set_voice_lock(self, enabled: bool) -> None:
+        lock = self.session.voice_lock
+        if enabled and not (lock.enrolled and lock.available):
+            await self.session.emit_telemetry(wake_event="VOICE_LOCK_UNAVAILABLE")
+            return
+        lock.set_enabled(enabled)
+        self.session.voice_collector.reset()
+        logger.info(f"voice lock: {'My Voice Only' if lock.is_active_lock else 'All Voices'}")
+        await self.session.emit_telemetry(wake_event="VOICE_LOCK_ON" if lock.is_active_lock else "VOICE_LOCK_OFF")

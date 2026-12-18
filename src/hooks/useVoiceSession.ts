@@ -11,7 +11,8 @@
  *   • Standard RTVI bot events (bot-started-speaking, bot-tts-text, …) drive the
  *     orb + tutor caption; they get the active server turn_id attached.
  *   • Client actions go out as `client-message` `{ t, d: { action, ... } }`:
- *       force_wake, force_sleep, export_notes, set_mode, follow_up.
+ *       force_wake, force_sleep, export_notes, set_mode, follow_up,
+ *       attach_voiceprint, set_voice_lock, clear_voiceprint (Voice Lock).
  *
  * Barge-in fence (voice_full integration_readme §3C): on `flush_audio` the bot
  * <audio> is muted at once; it is unmuted when a telemetry snapshot arrives with
@@ -23,7 +24,20 @@ import type { SessionState } from '../lib/sessionReducer';
 import { adaptTelemetry, initialTelemetryCursor, LIVE_STARTER_QUESTIONS } from '../lib/liveAdapter';
 import type { TelemetryCursor, VoiceFullTelemetry } from '../lib/liveAdapter';
 import { useStemBrainEvents } from './useStemBrainEvents';
-import type { LiveVoiceInfo, MicDevice, VoiceSession } from './useMockVoiceSession';
+import type { LiveVoiceInfo, MicDevice, VoiceLockInfo, VoiceSession } from './useMockVoiceSession';
+import { clearVoiceprint, enrollVoiceprint, testVoiceprint, voiceprintStatus } from '../lib/voiceprint';
+
+type VoiceLockView = Omit<VoiceLockInfo, 'enroll' | 'test' | 'setLocked' | 'remove' | 'pauseCallMic'>;
+const initialVoiceLock: VoiceLockView = {
+  available: null,
+  enrolled: false,
+  locked: false,
+  serverLocked: false,
+  selfSimilarity: null,
+  score: null,
+  verified: null,
+  blocked: 0,
+};
 
 /** Backend origin. Empty = same origin (Vite dev server proxies /api → :7860). */
 const BOT_URL = ((import.meta.env.VITE_BOT_URL as string | undefined) ?? '').replace(/\/$/, '');
@@ -75,7 +89,7 @@ export function useVoiceSession(): VoiceSession {
   const [noiseFloorDb, setNoiseFloorDb] = useState(-52);
   const [micDevices, setMicDevices] = useState<MicDevice[]>([{ id: 'default', label: 'Default microphone' }]);
   const [selectedMicId, setSelectedMicId] = useState('default');
-  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode'>>({
+  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'voiceLock'>>({
     sessionState: 'DISCONNECTED',
     backendMode: 'cloud',
     cloudBytesSent: 0,
@@ -85,6 +99,27 @@ export function useVoiceSession(): VoiceSession {
   });
 
   const levelRef = useRef(0);
+
+  // ── Voice Lock: token lives in memory only (never localStorage) ───────────
+  const [voiceLock, setVoiceLock] = useState<VoiceLockView>(initialVoiceLock);
+  const vlTokenRef = useRef<string | null>(null);
+  const vlAttachedRef = useRef(false); // server session holds it (wiped on disconnect)
+  const vlWantLockRef = useRef(false);
+  const micPausedRef = useRef(false);
+  const notifyRef = useRef<(text: string, tone?: 'info' | 'ok' | 'warn') => void>(() => undefined);
+
+  /** Drop the client's handle on the voiceprint (server already erased it, or will). */
+  const forgetVoiceprint = useCallback((why?: string) => {
+    if (!vlTokenRef.current) return;
+    vlTokenRef.current = null;
+    vlAttachedRef.current = false;
+    vlWantLockRef.current = false;
+    setVoiceLock((v) => ({ ...v, enrolled: false, locked: false, serverLocked: false, selfSimilarity: null, score: null, verified: null }));
+    if (why) {
+      dispatch({ kind: 'sys_log', text: `🗑 ${why}` });
+      notifyRef.current(why, 'info');
+    }
+  }, []);
 
   // ── RTVI send helpers ─────────────────────────────────────────────────────
   const rtviSend = useCallback((type: string, data: unknown) => {
@@ -106,6 +141,7 @@ export function useVoiceSession(): VoiceSession {
 
   const stem = useStemBrainEvents({ onLog: (e) => dispatch({ kind: 'stem_log', ...e }), sendFollowUp });
   const { handleStemBrainMessage, onUserStartedSpeaking, markCardPending, notify, reset: resetStem } = stem;
+  notifyRef.current = notify;
 
   const state = useMemo<SessionState>(
     () => ({ ...core, topic: stem.state.topic, keyterms: stem.state.keyterms, card: stem.state.card, cardVersion: stem.state.cardVersion }),
@@ -145,9 +181,28 @@ export function useVoiceSession(): VoiceSession {
         error: ev.error ? `${ev.error}` : i.error,
       }));
 
+      if (ev.voice_lock_enabled !== undefined) {
+        setVoiceLock((v) => ({
+          ...v,
+          serverLocked: !!ev.voice_lock_enabled,
+          score: typeof ev.speaker_score === 'number' ? ev.speaker_score : v.score,
+          verified: typeof ev.speaker_verified === 'boolean' ? ev.speaker_verified : v.verified,
+          blocked: ev.speaker_blocked_count ?? v.blocked,
+        }));
+      }
+
       if (ev.wake_event) {
         const w = ev.wake_event;
-        dispatch({ kind: 'sys_log', text: `★ ${w}` });
+        if (w === 'VOICE_BLOCKED') {
+          const sc = typeof ev.speaker_score === 'number' ? ev.speaker_score.toFixed(2) : '?';
+          dispatch({ kind: 'sys_log', text: `🔒 BLOCKED non-enrolled voice (score ${sc})` });
+          notify(`Ignored another voice (match ${sc}) — My Voice Only is on`, 'warn');
+        } else {
+          dispatch({ kind: 'sys_log', text: `★ ${w}` });
+        }
+        if (w === 'VOICEPRINT_NOT_FOUND') forgetVoiceprint('Voiceprint expired on the server — set up your voice again');
+        else if (w === 'VOICE_LOCK_UNAVAILABLE') notify('Voice Lock unavailable on the server — answering all voices', 'warn');
+        else if (w === 'VOICEPRINT_ATTACHED' && vlWantLockRef.current) notify('My Voice Only is on — other voices are ignored', 'ok');
         if (w === 'EDI_DETECTED') notify(ev.wake_keyword === 'FORCE_WAKE' ? 'Tutor is listening — ask your doubt' : 'Heard “Edi” — ask your doubt', 'ok');
         else if (w.startsWith('SLEEP_')) notify('Privacy standby — say “Edi” to wake the tutor', 'info');
         else if (w.startsWith('MODE_PENDING_')) notify(`Mode switches to ${w.slice(13).toLowerCase()} on reconnect`, 'info');
@@ -162,7 +217,7 @@ export function useVoiceSession(): VoiceSession {
       if (msg.final_transcript !== undefined) markCardPending();
       dispatch({ kind: 'server', msg });
     },
-    [clientAction, markCardPending, notify, onUserStartedSpeaking, setBotAudioMuted],
+    [clientAction, forgetVoiceprint, markCardPending, notify, onUserStartedSpeaking, setBotAudioMuted],
   );
 
   const onServerEvent = useCallback(
@@ -282,6 +337,8 @@ export function useVoiceSession(): VoiceSession {
   // ── connect / teardown ────────────────────────────────────────────────────
   const teardown = useCallback(() => {
     attemptRef.current++;
+    // The server wipes an attached voiceprint when the call drops.
+    if (vlAttachedRef.current) forgetVoiceprint('Call ended — voiceprint erased from memory');
     try {
       dcRef.current?.close();
     } catch {
@@ -307,7 +364,7 @@ export function useVoiceSession(): VoiceSession {
     botAnalyserRef.current = null;
     flushedTurnRef.current = null;
     setInfo((i) => ({ ...i, sessionState: 'DISCONNECTED' }));
-  }, []);
+  }, [forgetVoiceprint]);
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -354,7 +411,7 @@ export function useVoiceSession(): VoiceSession {
           return;
         }
         micStreamRef.current = mic;
-        mic?.getAudioTracks().forEach((t) => (t.enabled = !mutedRef.current));
+        mic?.getAudioTracks().forEach((t) => (t.enabled = !mutedRef.current && !micPausedRef.current));
         void refreshDevices();
 
         const ctx = new AudioContext();
@@ -373,6 +430,12 @@ export function useVoiceSession(): VoiceSession {
         dc.onopen = () => {
           rtviSend('client-ready', { version: '1.0.0', about: { library: 'stemina-ui' } });
           dispatch({ kind: 'sys_log', text: '● data channel open' });
+          // Voice Lock: send the RAM token (never audio) so this call uses the voiceprint.
+          const token = vlTokenRef.current;
+          if (token && clientAction('attach_voiceprint', { token })) {
+            vlAttachedRef.current = true;
+            if (!vlWantLockRef.current) clientAction('set_voice_lock', { enabled: false });
+          }
         };
         dc.onmessage = (e) => onDataMessage(String(e.data));
 
@@ -444,7 +507,7 @@ export function useVoiceSession(): VoiceSession {
         dispatch({ kind: 'connection', value: 'ended' });
       }
     },
-    [notify, onDataMessage, refreshDevices, resetStem, rtviSend, teardown],
+    [clientAction, notify, onDataMessage, refreshDevices, resetStem, rtviSend, teardown],
   );
 
   // Connect on mount. The deferred start lets React StrictMode's mount→unmount→mount
@@ -455,9 +518,19 @@ export function useVoiceSession(): VoiceSession {
     const id = window.setTimeout(() => void connectRef.current(), 0);
     return () => {
       window.clearTimeout(id);
+      const token = vlTokenRef.current;
       teardown();
+      if (token) void clearVoiceprint(token).catch(() => undefined); // leaving the Studio erases it
     };
   }, [teardown]);
+
+  useEffect(() => {
+    let alive = true;
+    void voiceprintStatus().then((st) => alive && setVoiceLock((v) => ({ ...v, available: st ? st.available : null })));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // ── public API ────────────────────────────────────────────────────────────
   const ask = useCallback(
@@ -476,7 +549,7 @@ export function useVoiceSession(): VoiceSession {
       toggleMute: () =>
         setMuted((m) => {
           const next = !m;
-          micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
+          micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next && !micPausedRef.current));
           return next;
         }),
       endCall: () => {
@@ -517,9 +590,58 @@ export function useVoiceSession(): VoiceSession {
     [ask, clientAction, connect, selectedMicId, simulatorOff],
   );
 
+  const voiceLockApi = useMemo<VoiceLockInfo>(
+    () => ({
+      ...voiceLock,
+      enroll: async (consent, clips) => {
+        const res = await enrollVoiceprint(consent, clips);
+        const old = vlTokenRef.current;
+        vlTokenRef.current = res.token;
+        vlAttachedRef.current = false;
+        vlWantLockRef.current = true;
+        // The server swaps the old voiceprint out on attach; also free it if never attached.
+        if (old && old !== res.token) void clearVoiceprint(old).catch(() => undefined);
+        if (clientAction('attach_voiceprint', { token: res.token })) vlAttachedRef.current = true;
+        setVoiceLock((v) => ({ ...v, enrolled: true, locked: true, selfSimilarity: res.self_similarity, score: null, verified: null }));
+        dispatch({ kind: 'sys_log', text: `🔒 voiceprint created in RAM (self-sim ${res.self_similarity.toFixed(2)})` });
+        return { selfSimilarity: res.self_similarity, warning: res.warning };
+      },
+      test: async (clip) => {
+        const token = vlTokenRef.current;
+        if (!token) throw new Error('No voiceprint yet');
+        try {
+          return await testVoiceprint(token, clip);
+        } catch (e) {
+          if (e instanceof Error && /not found/i.test(e.message)) forgetVoiceprint('Voiceprint expired — set up your voice again');
+          throw e;
+        }
+      },
+      setLocked: (on) => {
+        const next = on && !!vlTokenRef.current;
+        vlWantLockRef.current = next;
+        if (vlAttachedRef.current) clientAction('set_voice_lock', { enabled: next });
+        setVoiceLock((v) => ({ ...v, locked: next }));
+        dispatch({ kind: 'sys_log', text: next ? '🔒 My Voice Only' : '🌐 All Voices' });
+      },
+      remove: async () => {
+        const token = vlTokenRef.current;
+        if (!token) return;
+        clientAction('clear_voiceprint');
+        forgetVoiceprint('Voiceprint deleted');
+        await clearVoiceprint(token).catch(() => undefined);
+      },
+      pauseCallMic: (paused) => {
+        micPausedRef.current = paused;
+        micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !paused && !mutedRef.current));
+      },
+    }),
+    [clientAction, forgetVoiceprint, voiceLock],
+  );
+
   const live = useMemo<LiveVoiceInfo>(
     () => ({
       ...info,
+      voiceLock: voiceLockApi,
       wake: () => void clientAction('force_wake'),
       sleep: () => void clientAction('force_sleep'),
       exportNotes: () => {
@@ -529,7 +651,7 @@ export function useVoiceSession(): VoiceSession {
         if (clientAction('set_mode', { mode })) setInfo((i) => ({ ...i, backendMode: mode }));
       },
     }),
-    [clientAction, info, notify],
+    [clientAction, info, notify, voiceLockApi],
   );
 
   return {
