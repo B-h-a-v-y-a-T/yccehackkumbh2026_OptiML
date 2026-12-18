@@ -153,6 +153,17 @@ _CURATED_MODULES: list[tuple[str, str, str, list[str]]] = [
             "DNA replication is semiconservative, catalyzed by DNA polymerase in the 5' to 3' direction with leading and lagging Okazaki strands. Central dogma of molecular biology flows from DNA transcription to mRNA and translation at ribosomes. Mendel's laws of segregation and independent assortment govern inheritance.",
         ],
     ),
+    (
+        "ExamBench",
+        "Multilingual STEM",
+        "NCERT & ExamBench • Hindi, Marathi & Tamil STEM Bridge",
+        [
+            "डाइकस्ट्रा एल्गोरिदम (Dijkstra's algorithm) ग्राफ में सबसे छोटा रास्ता (shortest path) निकालने के लिए बाइनरी मिन-हीप (min-heap priority queue) का उपयोग करता है। नेगेटिव एज वेट (negative edge weights) होने पर डाइकस्ट्रा फेल हो जाता है, तब बेलमन-फोर्ड (Bellman-Ford) उपयोग होता है। बाइनरी सर्च (binary search), डायनामिक प्रोग्रामिंग (dynamic programming), रिकर्शन (recursion), स्टैक और क्यू प्रमुख कंप्यूटर साइंस एल्गोरिदम हैं।",
+            "किरचॉफ का वोल्टेज नियम (KVL) और करंट नियम (KCL) ऊर्जा और आवेश संरक्षण पर आधारित हैं। ओम का नियम (Ohm's law) V = I R है। आरसी सर्किट (RC circuit) में टाइम कांस्टेंट tau = R C होता है। मैट्रिक्स, डिटरमिनेंट (determinant), आइगनवैल्यू (eigenvalue), अवकलन (derivative), समाकलन (integral) और न्यूटन के गति के नियम (Newton's laws) मुख्य विज्ञान और गणित विषय हैं।",
+            "किरचॉफचा व्होल्टेज नियम (KVL) आणि करंट नियम (KCL), ओहमचा नियम (Ohm's law), डाइकस्ट्रा अल्गोरिदम, डायनॅमिक प्रोग्रॅमिंग, बायनरी सर्च, मॅट्रिक्स, आयगनव्हॅल्यू (eigenvalue), डेरिव्हेटिव्ह आणि इंटिग्रेशन हे महत्त्वाचे विज्ञान, गणित आणि संगणकशास्त्र विषय आहेत.",
+            "ஓம் விதி (Ohm's law V = I R), கிர்காஃப் மின்னழுத்த மற்றும் மின்னோட்ட விதிகள் (KVL KCL), டைக்ஸ்ட்ரா அல்காரிதம் (Dijkstra algorithm), பைனரி தேடல் (binary search), டைனமிக் புரோகிராமிங் (dynamic programming), அணி மற்றும் ஐகன் மதிப்பு (eigenvalue), வகைக்கெழு மற்றும் தொகைக்கெழு (derivative and integral) ஆகியவை முக்கிய STEM பாடங்கள் ஆகும்.",
+        ],
+    ),
 ]
 
 
