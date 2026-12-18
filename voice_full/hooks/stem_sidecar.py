@@ -227,6 +227,16 @@ class StemBrainBridge:
             parts.append(f"Active topic: {topic.replace('_', ' ')}.")
         if wants_lecture_notes(user_text):
             parts.append("Lecture notes were just sent to the student's screen; confirm that in one short sentence.")
+        board = getattr(c.visual_sidecar, "current_card", None)
+        if isinstance(board, dict) and board.get("title"):
+            solved = board.get("solved_example") if isinstance(board.get("solved_example"), dict) else None
+            ex_hint = f" (Solved example: {solved['problem'][:120]})" if solved and solved.get("problem") else ""
+            parts.append(f"On student's whiteboard: {board['title']}{ex_hint}.")
+        parts.append(
+            "Classroom Professor: explain the concept clearly with a concrete solved example; "
+            "if the student asks for another question or an easier example, solve a fresh different problem "
+            "(with simpler everyday numbers if easier is requested)."
+        )
         if self.remediation_rule:
             parts.append(self.remediation_rule)
         return f"[Tutor mode: {' '.join(parts)}]" if parts else ""

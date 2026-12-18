@@ -112,7 +112,7 @@ USER_TURN_STOP_TIMEOUT_S: float = _float("USER_TURN_STOP_TIMEOUT_S", 4.0)
 VAD_THRESHOLD: float = _float("VAD_THRESHOLD", 0.7)  # Silero confidence; 0.5 fired on room chatter
 VAD_MIN_SPEECH_MS: int = _int("VAD_MIN_SPEECH_MS", 300)
 VAD_MIN_VOLUME: float = _float("VAD_MIN_VOLUME", 0.7)  # ignore distant/quiet voices
-CONTEXT_MAX_MESSAGES: int = _int("CONTEXT_MAX_MESSAGES", 8)
+CONTEXT_MAX_MESSAGES: int = _int("CONTEXT_MAX_MESSAGES", 12)
 VAD_SILENCE_MS: int = _int("VAD_SILENCE_MS", 400)  # + 0.3 s resume window keeps split phrases in one turn
 
 # ---------------------------------------------------------------- Sarvam models
@@ -125,7 +125,7 @@ STT_STREAM_TYPE: str = "fast"
 STT_PROMPT: str = os.getenv("STT_PROMPT", "").strip()
 LLM_MODEL: str = "sarvam-105b-conversations"
 LLM_TEMPERATURE: float = 0.6
-LLM_MAX_TOKENS: int = 160
+LLM_MAX_TOKENS: int = _int("LLM_MAX_TOKENS", 260)
 TTS_MODEL: str = "bulbul:v4-flash"
 TTS_VOICE: str = os.getenv("TTS_VOICE", "aparna_hi_customer")
 TTS_VOICE_EN: str = os.getenv("TTS_VOICE_EN", "simran_en_customer")
@@ -145,7 +145,7 @@ SIDECAR_TIMEOUT_S: float = 3.0
 # Person 2 visual sidecar: Tier-2 LLM card for topics without a preset card.
 # One extra small LLM call on such turns; set SIDECAR_LLM_CARDS=false to save quota.
 SIDECAR_LLM_CARDS: bool = os.getenv("SIDECAR_LLM_CARDS", "true").strip().lower() in ("1", "true", "yes")
-SIDECAR_CARD_LLM_TIMEOUT_S: float = _float("SIDECAR_CARD_LLM_TIMEOUT_S", 2.5)
+SIDECAR_CARD_LLM_TIMEOUT_S: float = _float("SIDECAR_CARD_LLM_TIMEOUT_S", 4.5)
 RECONNECT_BASE_DELAY_S: float = 0.25
 RECONNECT_MAX_DELAY_S: float = 8.0
 RECONNECT_MAX_ATTEMPTS: int = 8

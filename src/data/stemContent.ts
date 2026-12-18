@@ -40,7 +40,18 @@ export const DIJKSTRA_CARD: CodeHighlightCard = {
     '    return dist',
   ],
   highlight_lines: [3, 4, 9],
-  follow_ups: ['Heap ki jagah simple list use karein toh?', 'Negative edge weights pe kya hoga?', 'Complexity derive karke dikhao'],
+  concept_breakdown: 'GPS jaisa samjho: min-heap hamesha sabse kam distance wala node pehle nikalta hai, taaki lamba detour explore karne mein time waste na ho.',
+  solved_example: {
+    problem: 'Shortest distance from $A$ when edges are $A\\to B(4)$, $A\\to C(1)$, and $C\\to B(2)$:',
+    steps: [
+      'Start: $dist[A]=0$, heap $[(0, A)]$. Pop $A$: $dist[B]=4$, $dist[C]=1$.',
+      'Min-heap pops smallest $(1, C)$. Edge $C\\to B(2)$ gives $1 + 2 = 3 < 4$.',
+      'Update $dist[B]=3$ and push $(3, B)$. Stale $(4, B)$ is skipped on pop.',
+    ],
+    answer: 'Shortest path $A\\to C\\to B$ with distance $3$.',
+    difficulty: 'medium',
+  },
+  follow_ups: ['Solve another question', 'Explain with an easier example', 'Negative edge weights pe kya hoga?'],
   misconception_alert: null,
 };
 
@@ -58,7 +69,18 @@ export const BIG_O_CARD: MiniPlotCard = {
   x_label: 'n (input size)',
   y_label: 'operations',
   params: { max_n: 16, log_base: 2 },
-  follow_ups: ['Merge sort ka recurrence dikhao', 'n = 1000 pe kitna gap hoga?', 'O(n) wala curve bhi add karo'],
+  concept_breakdown: 'Nested loops $O(n^2)$ har pair compare karte hain, jabki divide-and-conquer $O(n \\log n)$ har step par problem ko aadha karta hai.',
+  solved_example: {
+    problem: 'Compare rough operations at $n = 1{,}024$ for $O(n \\log_2 n)$ vs $O(n^2)$:',
+    steps: [
+      'Divide levels: $\\log_2(1024) = 10$.',
+      'Merge Sort: $1024 \\times 10 = 10{,}240$ ops.',
+      'Bubble Sort: $1024^2 = 1{,}048{,}576$ ops.',
+    ],
+    answer: 'Merge Sort is over $100\\times$ faster ($10{,}240$ vs $1{,}048{,}576$).',
+    difficulty: 'easy',
+  },
+  follow_ups: ['Solve another question', 'Explain with an easier example', 'n = 1000 pe kitna gap hoga?'],
   misconception_alert: null,
 };
 
@@ -68,7 +90,18 @@ export const KVL_CARD: FormulaCard = {
   latex: '\\sum_{k=1}^{n} V_k = 0',
   highlight_term: 'V_k',
   note: 'Loop फिरून परत आलात की potential तेवढंच — म्हणून सगळ्या voltages ची बेरीज zero.',
-  follow_ups: ['Sign convention कसं ठरवायचं?', 'KCL आणि KVL मध्ये फरक काय?', 'दोन loops असतील तर?'],
+  concept_breakdown: 'Closed loop mein battery jo voltage deti hai, resistors bilkul utna hi voltage drop karte hain — energy conserve rehti hai.',
+  solved_example: {
+    problem: '$12\\text{ V}$ battery connected in series with $R_1 = 2\\,\\Omega$ and $R_2 = 4\\,\\Omega$. Find current $I$ and drop $V_2$:',
+    steps: [
+      'KVL loop equation: $+12 - I(2) - I(4) = 0$.',
+      'Solve for $I$: $12 = 6I \\implies I = 2\\text{ A}$.',
+      'Drop across $R_2$: $V_2 = I \\cdot R_2 = 2 \\times 4 = 8\\text{ V}$.',
+    ],
+    answer: 'Loop current $I = 2\\text{ A}$, $V_1 = 4\\text{ V}$, $V_2 = 8\\text{ V}$.',
+    difficulty: 'easy',
+  },
+  follow_ups: ['Solve another question', 'Explain with an easier example', 'Sign convention कसं ठरवायचं?'],
   misconception_alert: {
     claimed: 'Loop मध्ये current वापरला जातो, म्हणून voltage कमी होतो.',
     correction: 'Current वापरला जात नाही — resistors मध्ये energy drop होते; पूर्ण loop मध्ये voltage changes ची बेरीज zero.',

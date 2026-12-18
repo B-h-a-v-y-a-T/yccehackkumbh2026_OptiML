@@ -29,6 +29,14 @@ export interface MisconceptionAlert {
   correction: string;
 }
 
+/** Classroom whiteboard worked example accompanying the visual card. */
+export interface SolvedExample {
+  problem: string;
+  steps: string[];
+  answer: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
+}
+
 export interface FormulaCard {
   card_type: 'formula_card';
   title: string;
@@ -37,6 +45,8 @@ export interface FormulaCard {
   /** Term to spotlight inside `latex` (LaTeX or plain text). voice_full sends null when there is none. */
   highlight_term: string | null;
   note: string;
+  concept_breakdown?: string;
+  solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
 }
@@ -50,6 +60,8 @@ export interface CodeHighlightCard {
   code: string[];
   /** 1-based line numbers to spotlight. */
   highlight_lines: number[];
+  concept_breakdown?: string;
+  solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
 }
@@ -74,6 +86,8 @@ export interface MiniPlotCard {
   y_label: string;
   /** Free-form metadata shown as subtle tags, e.g. `{ max_n: 16 }`. */
   params?: Record<string, unknown>;
+  concept_breakdown?: string;
+  solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
 }

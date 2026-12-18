@@ -39,21 +39,102 @@ _RE_ALL_NUMS = re.compile(r"\b(\d+)\b")
 def _default_follow_ups(card_type: str, title: str) -> list[str]:
     if card_type == "code_highlight":
         return [
-            "Dry run example dikhao",
-            "Time complexity kaise nikali?",
-            "Line 4 highlight karo",
+            "Solve another question",
+            "Explain with an easier example",
+            "Dry run step by step",
         ]
     if card_type == "mini_plot":
         return [
-            "Amplitude double karo",
-            "Frequency double karo",
+            "Solve another question",
+            "Explain with an easier example",
             "Real-world example batao",
         ]
     return [
-        "Second term highlight karo",
-        "Real-world analogy batao",
+        "Solve another question",
+        "Explain with an easier example",
         "Exam shortcut trick dikhao",
     ]
+
+
+_ANOTHER_CUES = (
+    "another question",
+    "another example",
+    "another problem",
+    "more question",
+    "more questions",
+    "more example",
+    "more examples",
+    "solve another",
+    "solve one more",
+    "one more",
+    "next question",
+    "next example",
+    "different example",
+    "different question",
+    "aur sawal",
+    "ek aur",
+    "dusra sawal",
+    "dusra example",
+    "practice question",
+)
+
+_EASIER_CUES = (
+    "easier example",
+    "easy example",
+    "more easy",
+    "simpler example",
+    "simple example",
+    "easier way",
+    "simpler way",
+    "explain easier",
+    "explain simpler",
+    "make it easy",
+    "asaan example",
+    "asaan tarike",
+    "simple words",
+    "basic example",
+    "beginner example",
+)
+
+
+def _wants_another_question(transcript: str) -> bool:
+    low = (transcript or "").lower()
+    return any(c in low for c in _ANOTHER_CUES)
+
+
+def _wants_easier_example(transcript: str) -> bool:
+    low = (transcript or "").lower()
+    return any(c in low for c in _EASIER_CUES)
+
+
+def _normalize_classroom_fields(card: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    raw_cb = card.get("concept_breakdown")
+    concept_breakdown = raw_cb.strip() if isinstance(raw_cb, str) and raw_cb.strip() else ""
+
+    raw_ex = card.get("solved_example")
+    solved_example: dict[str, Any] | None = None
+    if isinstance(raw_ex, dict):
+        prob = raw_ex.get("problem")
+        ans = raw_ex.get("answer")
+        steps_raw = raw_ex.get("steps")
+        diff_raw = raw_ex.get("difficulty")
+        if (
+            isinstance(prob, str)
+            and prob.strip()
+            and isinstance(ans, str)
+            and ans.strip()
+            and isinstance(steps_raw, list)
+        ):
+            steps = [str(s).strip() for s in steps_raw if isinstance(s, (str, int, float)) and str(s).strip()][:6]
+            if steps:
+                difficulty = diff_raw if diff_raw in ("easy", "medium", "hard") else "medium"
+                solved_example = {
+                    "problem": prob.strip(),
+                    "steps": steps,
+                    "answer": ans.strip(),
+                    "difficulty": difficulty,
+                }
+    return concept_breakdown, solved_example
 
 
 def _normalize_optional_fields(
@@ -109,12 +190,15 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(note, str):
             raise ValueError("formula_card 'note' must be str")
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
+        concept_breakdown, solved_example = _normalize_classroom_fields(card)
         return {
             "card_type": "formula_card",
             "title": title.strip(),
             "latex": latex.strip(),
             "highlight_term": highlight_term.strip() if isinstance(highlight_term, str) and highlight_term.strip() else None,
             "note": note.strip(),
+            "concept_breakdown": concept_breakdown,
+            "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
         }
@@ -136,12 +220,15 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("code_highlight 'highlight_lines' must be list[int]")
         valid_lines = [n for n in highlight_lines if 1 <= n <= len(code)]
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
+        concept_breakdown, solved_example = _normalize_classroom_fields(card)
         return {
             "card_type": "code_highlight",
             "title": title.strip(),
             "language": language.strip(),
             "code": list(code),
             "highlight_lines": valid_lines,
+            "concept_breakdown": concept_breakdown,
+            "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
         }
@@ -164,6 +251,7 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(params, dict):
             raise ValueError("mini_plot 'params' must be dict")
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
+        concept_breakdown, solved_example = _normalize_classroom_fields(card)
         return {
             "card_type": "mini_plot",
             "title": title.strip(),
@@ -172,6 +260,8 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             "x_label": x_label.strip(),
             "y_label": y_label.strip(),
             "params": copy.deepcopy(params),
+            "concept_breakdown": concept_breakdown,
+            "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
         }
@@ -204,10 +294,23 @@ def _build_bigo_series(max_n: int = 16) -> list[dict[str, Any]]:
 class VisualSidecar:
     """Async two-tier visual card generator with in-place voice-steered mutations."""
 
-    def __init__(self, llm_timeout_s: float = 2.5, offline_mode: bool = False) -> None:
+    def __init__(self, llm_timeout_s: float = 4.5, offline_mode: bool = False) -> None:
         self.llm_timeout_s = llm_timeout_s
         self.offline_mode = offline_mode
         self.current_card: dict[str, Any] | None = None
+        self.recent_problems: list[str] = []
+        self.variant_index: int = 0
+
+    def _remember(self, validated: dict[str, Any]) -> dict[str, Any]:
+        self.current_card = validated
+        ex = validated.get("solved_example")
+        if isinstance(ex, dict) and ex.get("problem"):
+            prob = str(ex["problem"])
+            if prob not in self.recent_problems:
+                self.recent_problems.append(prob)
+                if len(self.recent_problems) > 6:
+                    self.recent_problems.pop(0)
+        return copy.deepcopy(validated)
 
     async def generate_card(
         self,
@@ -218,25 +321,25 @@ class VisualSidecar:
         # Tier 1m: Instant misconception interception presets (< 5 ms).
         misconception = self._try_misconception_preset(transcript)
         if misconception is not None:
-            self.current_card = validate_card(misconception)
-            return copy.deepcopy(self.current_card)
+            return self._remember(validate_card(misconception))
 
         # Tier 1a: In-place voice-steered mutation of the active card (< 5 ms).
         mutated = self._try_in_place_mutation(transcript)
         if mutated is not None:
-            self.current_card = validate_card(mutated)
-            return copy.deepcopy(self.current_card)
+            return self._remember(validate_card(mutated))
 
-        # Tier 1b: Instant preset fast-path (< 5 ms).
-        preset = self._try_preset_fast_path(transcript)
-        if preset is not None:
-            self.current_card = validate_card(preset)
-            return copy.deepcopy(self.current_card)
+        wants_variant = _wants_another_question(transcript) or _wants_easier_example(transcript)
 
-        # Tier 2: Unseen-topic async LLM call with deterministic offline fallback.
+        # Tier 1b: Instant preset fast-path (< 5 ms) for fresh topic entry (bypassed when
+        # the student specifically asks for another question or an easier example).
+        if not wants_variant:
+            preset = self._try_preset_fast_path(transcript)
+            if preset is not None:
+                return self._remember(validate_card(preset))
+
+        # Tier 2: Unseen-topic or classroom follow-up example generation via Sarvam + fallback.
         card = await self._tier2_unseen_topic(transcript, topic)
-        self.current_card = validate_card(card)
-        return copy.deepcopy(self.current_card)
+        return self._remember(validate_card(card))
 
     def _try_in_place_mutation(self, transcript: str) -> dict[str, Any] | None:
         if self.current_card is None:
@@ -321,10 +424,21 @@ class VisualSidecar:
                 "latex": r"\frac{d}{dx}(x^2) = 2x \quad \text{vs.} \quad \int x^2\,dx = \frac{x^3}{3} + C",
                 "highlight_term": "2x",
                 "note": "Power rule for derivative multiplies and reduces power; integral increases power and divides.",
+                "concept_breakdown": "Derivative finds slope (rate of change) by multiplying by the old power and subtracting 1. Integration reverses it to find area by adding 1 to the power and dividing.",
+                "solved_example": {
+                    "problem": "Compare $\\frac{d}{dx}(x^2)$ and $\\int x^2\\,dx$ at $x = 3$.",
+                    "steps": [
+                        "Derivative: bring exponent $2$ down -> $\\frac{d}{dx}(x^2) = 2x$. At $x=3$, slope $= 2(3) = 6$.",
+                        "Integral: increase exponent from $2$ to $3$ and divide -> $\\int x^2\\,dx = \\frac{x^3}{3} + C$.",
+                        "Area from $x=0$ to $3$: $\\frac{3^3}{3} - 0 = 9$.",
+                    ],
+                    "answer": "Derivative at $x=3$ is $6$; definite integral from $0$ to $3$ is $9$.",
+                    "difficulty": "easy",
+                },
                 "follow_ups": [
-                    "Power rule phir se dikhao",
+                    "Solve another question",
+                    "Explain with an easier example",
                     "x^3 ka derivative kya hoga?",
-                    "Integration aur area ka link?",
                 ],
                 "misconception_alert": {
                     "claimed": "derivative of x^2 is x^3/3",
@@ -348,10 +462,21 @@ class VisualSidecar:
                     "            heapq.heappush(pq, (best[v], v))",
                 ],
                 "highlight_lines": [3, 4],
+                "concept_breakdown": "Min-heap always pops the globally smallest known distance. If a later negative edge reduces that distance, Dijkstra misses it because the node was already finalized.",
+                "solved_example": {
+                    "problem": "Find shortest path from $A$ to $B$ with edges $A\\to B$ (weight $2$), $A\\to C$ ($5$), $C\\to B$ ($-4$).",
+                    "steps": [
+                        "Heap starts with $(0, A)$. Relax neighbors: $B$ gets $2$, $C$ gets $5$.",
+                        "Dijkstra greedily pops $B$ ($d=2$) first and marks $B$ settled before visiting $C$.",
+                        "Later from $C$ ($d=5$), edge $C\\to B$ ($-4$) gives $5 + (-4) = 1 < 2$, proving Dijkstra's settled distance $2$ was wrong!",
+                    ],
+                    "answer": "True shortest distance $A\\to C\\to B$ is $1$, but Dijkstra returned $2$.",
+                    "difficulty": "medium",
+                },
                 "follow_ups": [
+                    "Solve another question",
+                    "Explain with an easier example",
                     "Bellman-Ford kaise fix karta hai?",
-                    "Negative cycle pe kya hoga?",
-                    "Line 6 highlight karo",
                 ],
                 "misconception_alert": {
                     "claimed": "Dijkstra works with negative edge weights",
@@ -380,10 +505,21 @@ class VisualSidecar:
                     "            heapq.heappush(pq, (best[v], v))",
                 ],
                 "highlight_lines": [1, 3],
+                "concept_breakdown": "Like a GPS finding the fastest highway: a min-heap always picks the closest unvisited city first so we never waste time exploring longer detours before shorter ones.",
+                "solved_example": {
+                    "problem": "Find shortest distances from node $A$ when edges are $A\\to B (4)$, $A\\to C (1)$, and $C\\to B (2)$.",
+                    "steps": [
+                        "Start with $best[A]=0$, heap $[(0, A)]$. Pop $A$: $best[B]=4$, $best[C]=1$. Heap: $[(1, C), (4, B)]$.",
+                        "Min-heap pops smallest $(1, C)$ next! Relax $C\\to B$: $1 + 2 = 3 < 4$.",
+                        "Update $best[B] = 3$ and push $(3, B)$. Pop $(3, B)$ and ignore stale $(4, B)$.",
+                    ],
+                    "answer": "$best[A]=0$, $best[C]=1$, $best[B]=3$ (via $A\\to C\\to B$).",
+                    "difficulty": "medium",
+                },
                 "follow_ups": [
-                    "Negative weights pe kya hoga?",
+                    "Solve another question",
+                    "Explain with an easier example",
                     "Time complexity kaise nikali?",
-                    "Line 4 highlight karo",
                 ],
             }
 
@@ -396,6 +532,17 @@ class VisualSidecar:
                 "x_label": "Input Size (n)",
                 "y_label": "Operations",
                 "params": {"max_n": 16},
+                "concept_breakdown": "$O(n^2)$ pairs every element against every other element (nested loops), so doubling input multiplies work by $4\\times$. Divide-and-conquer $O(n \\log n)$ splits inputs in half at each level.",
+                "solved_example": {
+                    "problem": "Compare operations at $n = 1{,}024$ for Bubble Sort $O(n^2)$ vs Merge Sort $O(n \\log_2 n)$.",
+                    "steps": [
+                        "Compute $\\log_2(1024) = 10$ levels of splitting in Merge Sort.",
+                        "Merge Sort steps $\\approx n \\cdot \\log_2 n = 1024 \\times 10 = 10{,}240$ operations.",
+                        "Bubble Sort steps $\\approx n^2 = 1024 \\times 1024 = 1{,}048{,}576$ operations.",
+                    ],
+                    "answer": "Merge Sort is over $100\\times$ faster at $n=1{,}024$ ($10{,}240$ vs $1{,}048{,}576$).",
+                    "difficulty": "easy",
+                },
             }
 
         if "kirchhoff" in text or "kvl" in text or "voltage law" in text:
@@ -405,6 +552,17 @@ class VisualSidecar:
                 "latex": r"\sum V_{loop} = V_{source} - I R_1 - I R_2 = 0",
                 "highlight_term": "V_{source}",
                 "note": "Sum of all voltage rises and drops around a closed loop equals zero.",
+                "concept_breakdown": "Energy conservation in circuits: walking around a closed loop brings you back to the exact same electric potential, so battery voltage pushed in equals total resistor drops.",
+                "solved_example": {
+                    "problem": "A $12\\text{ V}$ battery feeds two series resistors $R_1 = 2\\,\\Omega$ and $R_2 = 4\\,\\Omega$. Find loop current $I$ and voltage drop $V_2$.",
+                    "steps": [
+                        "Apply KVL around the closed loop: $+12 - I(2) - I(4) = 0$.",
+                        "Combine resistors: $12 - 6I = 0 \\implies I = \\frac{12}{6} = 2\\text{ A}$.",
+                        "Voltage drop across $R_2$: $V_2 = I \\cdot R_2 = 2 \\times 4 = 8\\text{ V}$ (check: $4\\text{ V} + 8\\text{ V} = 12\\text{ V}$).",
+                    ],
+                    "answer": "Current $I = 2\\text{ A}$, $V_1 = 4\\text{ V}$, $V_2 = 8\\text{ V}$.",
+                    "difficulty": "easy",
+                },
             }
 
         if "eigenvalue" in text or "eigenvector" in text:
@@ -414,6 +572,16 @@ class VisualSidecar:
                 "latex": r"A \mathbf{v} = \lambda \mathbf{v}",
                 "highlight_term": r"\lambda \mathbf{v}",
                 "note": "Matrix A only scales eigenvector v by scalar eigenvalue lambda.",
+                "concept_breakdown": "Most vectors rotate when multiplied by a matrix $A$. Eigenvectors are special directions that stay on their exact same line and only stretch or shrink by factor $\\lambda$.",
+                "solved_example": {
+                    "problem": "Find the eigenvalues of $A = \\begin{pmatrix} 3 & 0 \\\\ 0 & 5 \\end{pmatrix}$ and verify for $\\mathbf{v} = \\begin{pmatrix} 1 \\\\ 0 \\end{pmatrix}$.",
+                    "steps": [
+                        "Solve $\\det(A - \\lambda I) = (3 - \\lambda)(5 - \\lambda) = 0 \\implies \\lambda_1 = 3, \\lambda_2 = 5$.",
+                        "Multiply $A\\mathbf{v} = \\begin{pmatrix} 3 & 0 \\\\ 0 & 5 \\end{pmatrix}\\begin{pmatrix} 1 \\\\ 0 \\end{pmatrix} = \\begin{pmatrix} 3 \\\\ 0 \\end{pmatrix} = 3\\mathbf{v}$.",
+                    ],
+                    "answer": "Eigenvalues are $\\lambda_1 = 3, \\lambda_2 = 5$; vector $(1,0)^T$ scales by $3$.",
+                    "difficulty": "easy",
+                },
             }
 
         if any(k in text for k in ("sine", "shm", "simple harmonic", "amplitude", "frequency")):
@@ -425,6 +593,17 @@ class VisualSidecar:
                 "x_label": "Phase (rad)",
                 "y_label": "Amplitude",
                 "params": {"amplitude": 1.0, "frequency": 1.0},
+                "concept_breakdown": "In Simple Harmonic Motion, amplitude $A$ controls peak height while angular frequency $\\omega$ (or $f$) controls how tightly oscillations pack per unit time.",
+                "solved_example": {
+                    "problem": "A wave is $y(x) = 4\\sin(2x)$. Find its maximum height and value at $x = \\frac{\\pi}{4}$.",
+                    "steps": [
+                        "Read amplitude directly: $A = 4$ (so wave oscillates between $-4$ and $+4$).",
+                        "Plug $x = \\frac{\\pi}{4}$: $y = 4\\sin\\left(2 \\cdot \\frac{\\pi}{4}\\right) = 4\\sin\\left(\\frac{\\pi}{2}\\right)$.",
+                        "Since $\\sin(\\frac{\\pi}{2}) = 1$, $y = 4 \\times 1 = 4$.",
+                    ],
+                    "answer": "Peak amplitude is $4$, and $y(\\pi/4) = 4$.",
+                    "difficulty": "easy",
+                },
             }
 
         return None
@@ -457,19 +636,37 @@ class VisualSidecar:
         url = os.getenv("SARVAM_API_URL", "https://api.sarvam.ai/v1/chat/completions")
         model = os.getenv("SARVAM_MODEL", "sarvam-105b")
         system_prompt = (
-            "Return ONLY valid JSON for one visual card matching one of:\n"
-            '1) {"card_type":"formula_card","title":str,"latex":str,"highlight_term":str|null,"note":str}\n'
-            '2) {"card_type":"code_highlight","title":str,"language":str,"code":[str],"highlight_lines":[int]}\n'
-            '3) {"card_type":"mini_plot","title":str,"plot_kind":str,"series":[dict],"x_label":str,"y_label":str,"params":dict}'
+            "You are preparing a rich Classroom Whiteboard card for a STEM professor teaching a student.\n"
+            "Return ONLY valid JSON matching one of:\n"
+            '1) {"card_type":"formula_card","title":str,"latex":str,"highlight_term":str|null,"note":str,"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
+            '2) {"card_type":"code_highlight","title":str,"language":str,"code":[str],"highlight_lines":[int],"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
+            '3) {"card_type":"mini_plot","title":str,"plot_kind":str,"series":[{"name":str,"points":[{"x":num,"y":num}]}],"x_label":str,"y_label":str,"params":dict,"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
+            "Rules:\n"
+            "- ALWAYS include a clear `concept_breakdown` and a concrete, step-by-step numeric/trace `solved_example` (`problem`, 3-5 `steps`, `answer`).\n"
+            "- Use `$...$` for inline math inside strings (`steps`, `problem`, `answer`, `concept_breakdown`).\n"
+            "- If the student asks for another question or an easier example, DO NOT repeat any previously solved problem; solve a brand-new problem (much simpler numbers/everyday analogy if easy/simpler was requested).\n"
+            "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'."
+        )
+        prior_title = (self.current_card or {}).get("title") or "none"
+        prior_probs = " | ".join(self.recent_problems[-4:]) if self.recent_problems else "none"
+        easier_flag = "YES (use super-simple beginner numbers & intuition)" if _wants_easier_example(transcript) else "no"
+        another_flag = "YES (solve a completely NEW problem)" if _wants_another_question(transcript) else "no"
+        user_msg = (
+            f"Active topic: {topic}\n"
+            f"Current whiteboard title: {prior_title}\n"
+            f"Previously solved (DO NOT repeat): {prior_probs}\n"
+            f"Student wants another problem: {another_flag}\n"
+            f"Student wants easier example: {easier_flag}\n"
+            f"Student query: {transcript}"
         )
         payload = json.dumps(
             {
                 "model": model,
-                "temperature": 0.1,
-                "max_tokens": 350,
+                "temperature": 0.25 if (_wants_another_question(transcript) or _wants_easier_example(transcript)) else 0.15,
+                "max_tokens": 850,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Topic: {topic}\nStudent query: {transcript}"},
+                    {"role": "user", "content": user_msg},
                 ],
             }
         ).encode("utf-8")
@@ -499,14 +696,126 @@ class VisualSidecar:
                 "latex": r"P(A|B) = \frac{P(B|A) \cdot P(A)}{P(B)}",
                 "highlight_term": "P(B|A)",
                 "note": "Posterior probability updates prior belief P(A) using likelihood P(B|A).",
+                "concept_breakdown": "Bayes' theorem updates our starting probability $P(A)$ after we observe new evidence $B$, scaling by how likely that evidence is when $A$ is true.",
+                "solved_example": {
+                    "problem": "A test is $90\\%$ accurate ($P(+|\\text{flu})=0.9$), $10\\%$ false positive ($P(+|\\text{ok})=0.1$), and $1\\%$ of people have flu. Find $P(\\text{flu}|+)$.",
+                    "steps": [
+                        "Numerator: $P(+|\\text{flu})P(\\text{flu}) = 0.9 \\times 0.01 = 0.009$.",
+                        "Total positive probability: $P(+) = 0.009 + 0.1 \\times 0.99 = 0.108$.",
+                        "Divide: $P(\\text{flu}|+) = \\frac{0.009}{0.108} \\approx 0.0833$.",
+                    ],
+                    "answer": "$P(\\text{flu}|+) \\approx 8.3\\%$.",
+                    "difficulty": "medium",
+                },
             }
+
+        # Classroom follow-up rotation when offline or LLM timed out on "another question" / "easier example".
+        if (_wants_another_question(lower) or _wants_easier_example(lower)) and self.current_card is not None:
+            variants = self._offline_classroom_variants(topic, _wants_easier_example(lower))
+            if variants:
+                pick = variants[self.variant_index % len(variants)]
+                self.variant_index += 1
+                return pick
 
         clean_title = re.sub(r"[^A-Za-z0-9\s\-']", " ", transcript).strip()
         short_title = " ".join(clean_title.split()[:6]) or f"{topic.replace('_', ' ').title()} Concept"
         return {
             "card_type": "formula_card",
             "title": short_title,
-            "latex": r"\text{Key Concept: } " + short_title.replace("_", " "),
+            "latex": r"\text{Concept: } " + short_title.replace("_", " "),
             "highlight_term": None,
-            "note": f"Visual summary for {topic.replace('_', ' ')}.",
+            "note": f"Classroom walkthrough for {topic.replace('_', ' ')}.",
+            "concept_breakdown": f"Visual classroom board summary for {topic.replace('_', ' ')}.",
+            "solved_example": None,
         }
+
+    def _offline_classroom_variants(self, topic: str, easier: bool) -> list[dict[str, Any]]:
+        """Rotating classroom solved examples when offline/fallback handles 'solve another' / 'easier example'."""
+        if topic == "circuits":
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "KVL & Series Circuit · Easy Classroom Example" if easier else "KVL Practice · Two-Resistor Drop",
+                    "latex": r"V_{\text{battery}} = V_1 + V_2 = I R_1 + I R_2",
+                    "highlight_term": "V_1 + V_2",
+                    "note": "Think of battery voltage like water pressure split smoothly across two narrow pipes.",
+                    "concept_breakdown": "If two bulbs are in one single loop on a $10\\text{ V}$ battery, the voltage drops across both bulbs MUST add back up to $10\\text{ V}$.",
+                    "solved_example": {
+                        "problem": "A $10\\text{ V}$ battery powers a $3\\,\\Omega$ and a $2\\,\\Omega$ resistor in series. Find current $I$ and each drop.",
+                        "steps": [
+                            "Total resistance: $R_{\\text{eq}} = 3 + 2 = 5\\,\\Omega$.",
+                            "Current: $I = \\frac{V}{R_{\\text{eq}}} = \\frac{10}{5} = 2\\text{ A}$.",
+                            "Drops: $V_1 = 2 \\times 3 = 6\\text{ V}$ and $V_2 = 2 \\times 2 = 4\\text{ V}$ ($6+4=10\\text{ V}$).",
+                        ],
+                        "answer": "$I = 2\\text{ A}$, $V_1 = 6\\text{ V}$, $V_2 = 4\\text{ V}$.",
+                        "difficulty": "easy",
+                    },
+                },
+                {
+                    "card_type": "formula_card",
+                    "title": "KVL Practice · Closed Mesh with Two Sources",
+                    "latex": r"18 - 6 - I(2 + 4) = 0",
+                    "highlight_term": "18 - 6",
+                    "note": "Opposing batteries subtract; resistors always drop potential in the direction of current.",
+                    "concept_breakdown": "When two batteries face opposite ways in a loop, the stronger battery pushes current and the weaker battery resists like a $-V_2$ drop.",
+                    "solved_example": {
+                        "problem": "A loop has $+18\\text{ V}$ source, an opposing $6\\text{ V}$ battery, and resistors $2\\,\\Omega$ and $4\\,\\Omega$. Find loop current $I$.",
+                        "steps": [
+                            "Write KVL around the loop: $+18 - 6 - 2I - 4I = 0$.",
+                            "Simplify: $12 - 6I = 0 \\implies I = \\frac{12}{6} = 2\\text{ A}$.",
+                        ],
+                        "answer": "Clockwise current $I = 2\\text{ A}$.",
+                        "difficulty": "medium",
+                    },
+                },
+            ]
+        if topic == "algorithms":
+            return [
+                {
+                    "card_type": "code_highlight",
+                    "title": "Dijkstra · Super Simple 3-City Analogy" if easier else "Dijkstra Practice · 4-Node Relaxation Trace",
+                    "language": "python",
+                    "code": [
+                        "# Start at Home (0 min)",
+                        "# Bus Stop = 2 min direct | Metro = 10 min direct",
+                        "# Shortcut: Bus Stop -> Metro = 3 min",
+                        "best['Home'] = 0",
+                        "best['Bus'] = 2          # Popped first from min-heap!",
+                        "best['Metro'] = min(10, 2 + 3)  # Relaxed to 5 min",
+                    ],
+                    "highlight_lines": [5, 6],
+                    "concept_breakdown": "Just like commuting: reach the nearest stop first ($2$ min), then check if going through that stop reaches the Metro faster ($2 + 3 = 5$ min) than going direct ($10$ min)!",
+                    "solved_example": {
+                        "problem": "Fastest travel time from Home to Metro: Home $\\to$ Bus ($2$ min), Home $\\to$ Metro ($10$ min), Bus $\\to$ Metro ($3$ min).",
+                        "steps": [
+                            "Initially: Bus $= 2$, Metro $= 10$. Pick closest unvisited stop: Bus ($2$).",
+                            "From Bus, check path to Metro: $2 + 3 = 5$ min.",
+                            "Since $5 < 10$, update best[Metro] $= 5$ min.",
+                        ],
+                        "answer": "Shortest path Home $\\to$ Bus $\\to$ Metro $= 5$ minutes.",
+                        "difficulty": "easy",
+                    },
+                },
+            ]
+        if topic == "linear_algebra":
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "Eigenvalues · Simple Trace & Determinant Shortcut",
+                    "latex": r"\lambda_1 + \lambda_2 = \operatorname{tr}(A), \quad \lambda_1 \cdot \lambda_2 = \det(A)",
+                    "highlight_term": r"\operatorname{tr}(A)",
+                    "note": "Sum of diagonal entries equals sum of eigenvalues; determinant equals their product.",
+                    "concept_breakdown": "Instead of expanding a messy polynomial every time, find two numbers whose sum is the trace (diagonal sum) and product is the determinant!",
+                    "solved_example": {
+                        "problem": "Find eigenvalues of $A = \\begin{pmatrix} 4 & 1 \\\\ 2 & 3 \\end{pmatrix}$ without factoring $\\det(A-\\lambda I)$ from scratch.",
+                        "steps": [
+                            "Trace: $\\lambda_1 + \\lambda_2 = 4 + 3 = 7$.",
+                            "Determinant: $\\lambda_1 \\cdot \\lambda_2 = (4)(3) - (1)(2) = 10$.",
+                            "Two numbers summing to $7$ with product $10$ are $5$ and $2$.",
+                        ],
+                        "answer": "$\\lambda_1 = 5, \\lambda_2 = 2$.",
+                        "difficulty": "easy",
+                    },
+                },
+            ]
+        return []

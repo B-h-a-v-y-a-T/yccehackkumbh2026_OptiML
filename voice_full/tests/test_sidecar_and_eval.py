@@ -62,7 +62,15 @@ async def test_bridge_drives_keyterms_and_cards():
     assert calls["kt"][0][0] == "circuits" and "KVL" in calls["kt"][0][1]
     morph = [e for e in calls["ev"] if e["type"] == "ui_morph"]
     assert morph and morph[0]["turn_id"] == 4 and "ts_ms" in morph[0]
-    assert morph[0]["card"]["card_type"] in ("formula_card", "code_highlight", "mini_plot")
+    card = morph[0]["card"]
+    assert card["card_type"] in ("formula_card", "code_highlight", "mini_plot")
+    assert card.get("solved_example") and card["solved_example"]["steps"]
+
+    # Asking for another question or easier example rotates to a fresh solved problem
+    calls["ev"].clear()
+    await bridge.on_final_transcript(5, "Explain with an easier example", "hi-IN", update_keyterms_fn, emit_event_fn)
+    morph2 = [e for e in calls["ev"] if e["type"] == "ui_morph"]
+    assert morph2 and morph2[0]["card"]["solved_example"]["problem"] != card["solved_example"]["problem"]
 
 
 # ------------------------------------------------------------- Person 4 eval

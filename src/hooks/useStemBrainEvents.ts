@@ -90,9 +90,22 @@ const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : 
  * Fills the optional / nullable card fields voice_full may send as null or omit
  * (`highlight_term`, `note`, `follow_ups`, axis labels, …) so views never crash.
  */
+function normalizeSolvedExample(raw: unknown) {
+  if (!isObj(raw)) return null;
+  if (typeof raw.problem !== 'string' || !raw.problem.trim()) return null;
+  if (typeof raw.answer !== 'string' || !raw.answer.trim()) return null;
+  if (!Array.isArray(raw.steps)) return null;
+  const steps = raw.steps.map((s) => (typeof s === 'string' || typeof s === 'number' ? String(s).trim() : '')).filter(Boolean);
+  if (steps.length === 0) return null;
+  const diff = raw.difficulty === 'easy' || raw.difficulty === 'medium' || raw.difficulty === 'hard' ? raw.difficulty : undefined;
+  return { problem: raw.problem.trim(), steps, answer: raw.answer.trim(), difficulty: diff };
+}
+
 function normalizeCard(c: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {
     ...c,
+    concept_breakdown: typeof c.concept_breakdown === 'string' ? c.concept_breakdown.trim() : '',
+    solved_example: normalizeSolvedExample(c.solved_example),
     follow_ups: isStrArr(c.follow_ups) ? c.follow_ups : [],
     misconception_alert:
       isObj(c.misconception_alert) && typeof c.misconception_alert.claimed === 'string' && typeof c.misconception_alert.correction === 'string'
