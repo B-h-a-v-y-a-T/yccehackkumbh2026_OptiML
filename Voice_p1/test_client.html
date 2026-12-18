@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edi Voice Core: Test Harness</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --fg:#e7e9ee; --dim:#8b93a7; --ok:#3ecf8e; --warn:#f5a524; --bad:#f31260; --acc:#7c9cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .badge { padding:3px 10px; border-radius:999px; font-weight:600; font-size:12px; letter-spacing:.03em; }
+  .standby { background:#2a2f3a; color:var(--dim); }
+  .active { background:rgba(62,207,142,.15); color:var(--ok); }
+  main { display:grid; grid-template-columns: 1.1fr 1fr; gap:16px; padding:16px 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .panel h2 { margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); font-weight:600; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button { background:#232835; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; font:inherit; }
+  button.primary { background:var(--acc); color:#0b0d12; border-color:transparent; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  .metrics { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .metric { background:#11141a; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .metric .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+  .metric .v { font-size:22px; font-variant-numeric:tabular-nums; font-weight:600; margin-top:2px; }
+  .metric .s { color:var(--dim); font-size:11px; }
+  .good { color:var(--ok); } .meh { color:var(--warn); } .badv { color:var(--bad); }
+  .transcript { min-height:48px; font-size:16px; }
+  .partial { color:var(--dim); font-style:italic; }
+  .chips span { display:inline-block; background:#11141a; border:1px solid var(--line); border-radius:6px; padding:2px 8px; margin:0 6px 6px 0; font-size:12px; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12px/1.4 ui-monospace, monospace; color:#c9d1e3; }
+  #log { height:220px; overflow:auto; }
+  .card { background:#11141a; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Edi Voice Core</h1>
+  <span id="state" class="badge standby">DISCONNECTED</span>
+  <span id="mode" class="badge standby">mode: –</span>
+  <span id="vad" class="badge standby">vad: –</span>
+  <span style="flex:1"></span>
+  <button id="connect" class="primary">Connect mic</button>
+  <button id="disconnect" disabled>Disconnect</button>
+</header>
+<main>
+  <section>
+    <div class="panel">
+      <h2>Latency gates</h2>
+      <div class="metrics">
+        <div class="metric"><div class="k">TTFA (last)</div><div class="v" id="ttfa">–</div><div class="s" id="ttfaStats">p50 – · p95 –</div></div>
+        <div class="metric"><div class="k">Barge-in (server)</div><div class="v" id="barge">–</div><div class="s" id="bargeStats">gate &lt; 300 ms</div></div>
+        <div class="metric"><div class="k">Client flush</div><div class="v" id="flush">–</div><div class="s">gate &lt; 50 ms</div></div>
+        <div class="metric"><div class="k">Cloud audio bytes</div><div class="v" id="bytes">0</div><div class="s" id="bytesNote">must stay 0 in standby</div></div>
+        <div class="metric"><div class="k">Language</div><div class="v" id="lang">–</div><div class="s">auto-detected per turn</div></div>
+        <div class="metric"><div class="k">Turn / keyterms</div><div class="v" id="turn">–</div><div class="s" id="ktCount">0 keyterms</div></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Transcript</h2>
+      <div class="transcript"><span id="final"></span> <span id="partial" class="partial"></span></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Presenter controls</h2>
+      <div class="row">
+        <button data-action="force_wake" disabled>Force wake</button>
+        <button data-action="force_sleep" disabled>Force sleep</button>
+        <button data-mode="cloud" disabled>Mode: cloud</button>
+        <button data-mode="offline" disabled>Mode: offline</button>
+      </div>
+      <p class="s" style="color:var(--dim);margin:10px 0 0">Say “Edi” (or “Hey Edi”) to wake. Say “bye Edi” to sleep. Speak over the bot to barge in.</p>
+    </div>
+  </section>
+  <section>
+    <div class="panel">
+      <h2>Active keyterms</h2>
+      <div id="topic" style="color:var(--dim);margin-bottom:6px">topic: –</div>
+      <div id="keyterms" class="chips"></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>UI morph card</h2>
+      <div id="card" class="card"><pre>–</pre></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Event log</h2>
+      <pre id="log"></pre>
+    </div>
+  </section>
+</main>
+<audio id="botAudio" autoplay playsinline></audio>
+<script>
+const $ = (id) => document.getElementById(id);
+let pc = null, dc = null, localStream = null;
+let flushedTurn = -1;              // audio muted until a newer turn starts responding
+let unmuteTimer = null;            // safety net: never stay muted if a frame is missed
+const ttfaSamples = [], bargeSamples = [];
+const audioEl = $("botAudio");
+
+function log(msg) {
+  const el = $("log");
+  el.textContent = `${new Date().toISOString().slice(11, 23)}  ${msg}\n` + el.textContent.slice(0, 20000);
+}
+function pct(arr, p) {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(p / 100 * s.length))];
+}
+function grade(el, v, good, ok) {
+  el.className = "v " + (v == null ? "" : v < good ? "good" : v < ok ? "meh" : "badv");
+}
+function rtviSend(type, data) {
+  if (!dc || dc.readyState !== "open") return;
+  dc.send(JSON.stringify({ label: "rtvi-ai", type, id: crypto.randomUUID().slice(0, 8), data }));
+}
+function clientAction(action, extra = {}) {
+  rtviSend("client-message", { t: action, d: { action, ...extra } });
+  log(`→ ${action} ${JSON.stringify(extra)}`);
+}
+
+// ---------------------------------------------------------------- server events
+function onServerEvent(ev) {
+  switch (ev.type) {
+    case "flush_audio": {
+      const t0 = performance.now();
+      flushedTurn = ev.turn_id;
+      audioEl.muted = true;                 // wipe audible playback instantly
+      clearTimeout(unmuteTimer);
+      unmuteTimer = setTimeout(() => { audioEl.muted = false; }, 6000);
+      const ms = performance.now() - t0;
+      $("flush").textContent = `${ms.toFixed(1)} ms`; grade($("flush"), ms, 20, 50);
+      log(`⚡ flush_audio turn=${ev.turn_id}`);
+      break;
+    }
+    case "telemetry": return onTelemetry(ev);
+    case "keyterms_update":
+      $("topic").textContent = `topic: ${ev.topic}`;
+      $("keyterms").innerHTML = ev.keyterms.map((k) => `<span>${k}</span>`).join("");
+      log(`keyterms_update ${ev.topic} (${ev.keyterms.length})`);
+      break;
+    case "ui_morph":
+      $("card").innerHTML = `<div style="font-weight:600;margin-bottom:6px">${ev.card.title || ev.card.card_type}</div><pre>${JSON.stringify(ev.card, null, 2)}</pre>`;
+      log(`ui_morph ${ev.card.card_type}`);
+      break;
+  }
+}
+function onTelemetry(t) {
+  const st = $("state");
+  st.textContent = t.session_state; st.className = "badge " + (t.session_state === "ACTIVE_SESSION" ? "active" : "standby");
+  $("mode").textContent = `mode: ${t.mode}`;
+  $("vad").textContent = `vad: ${t.vad_state}`;
+  // A new turn's response is allowed to be heard once the user finished speaking.
+  if (audioEl.muted && t.turn_id >= flushedTurn && (t.vad_state === "SILENT" || t.vad_state === "IDLE")) {
+    audioEl.muted = false; clearTimeout(unmuteTimer);
+  }
+  if (t.ttfa_ms != null) {
+    if (ttfaSamples[ttfaSamples.length - 1] !== t.ttfa_ms) ttfaSamples.push(t.ttfa_ms);
+    $("ttfa").textContent = `${t.ttfa_ms} ms`; grade($("ttfa"), t.ttfa_ms, 900, 1500);
+    $("ttfaStats").textContent = `p50 ${pct(ttfaSamples, 50) ?? "–"} · p95 ${pct(ttfaSamples, 95) ?? "–"} (n=${ttfaSamples.length})`;
+  }
+  if (t.barge_in_ms != null) {
+    if (bargeSamples[bargeSamples.length - 1] !== t.barge_in_ms) bargeSamples.push(t.barge_in_ms);
+    $("barge").textContent = `${t.barge_in_ms} ms`; grade($("barge"), t.barge_in_ms, 180, 300);
+    $("bargeStats").textContent = `max ${Math.max(...bargeSamples)} ms (n=${bargeSamples.length})`;
+  }
+  $("bytes").textContent = t.cloud_audio_bytes_sent.toLocaleString();
+  $("lang").textContent = t.detected_language || "–";
+  $("turn").textContent = t.turn_id;
+  $("ktCount").textContent = `${t.active_keyterm_count} keyterms`;
+  if (t.final_transcript) $("final").textContent = t.final_transcript;
+  $("partial").textContent = t.partial_transcript || "";
+  if (t.wake_event) log(`★ ${t.wake_event}`);
+  if (t.error) log(`! ${t.error} ${JSON.stringify(t.error_detail || {})}`);
+}
+function onDataMessage(raw) {
+  let msg; try { msg = JSON.parse(raw); } catch { return; }
+  if (msg.label === "rtvi-ai" && msg.type === "server-message" && msg.data) onServerEvent(msg.data);
+  else if (msg.type === "bot-ready") log("bot ready");
+}
+
+// ---------------------------------------------------------------- WebRTC
+async function connect() {
+  $("connect").disabled = true;
+  localStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: 16000, channelCount: 1 },
+  });
+  pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  dc = pc.createDataChannel("chat", { ordered: true });
+  dc.onopen = () => { rtviSend("client-ready", { version: "1.0.0", about: { library: "edi-test-client" } }); log("data channel open"); };
+  dc.onmessage = (e) => onDataMessage(e.data);
+  pc.ontrack = (e) => { if (e.track.kind === "audio") audioEl.srcObject = e.streams[0] || new MediaStream([e.track]); };
+  pc.onconnectionstatechange = () => {
+    log(`pc ${pc.connectionState}`);
+    if (pc.connectionState === "connected") { document.querySelectorAll("[data-action],[data-mode]").forEach((b) => (b.disabled = false)); $("disconnect").disabled = false; }
+    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) teardown();
+  };
+  localStream.getAudioTracks().forEach((t) => pc.addTrack(t, localStream));
+  pc.addTransceiver("video", { direction: "recvonly" });
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((res) => {
+    if (pc.iceGatheringState === "complete") return res();
+    const check = () => pc.iceGatheringState === "complete" && res();
+    pc.addEventListener("icegatheringstatechange", check);
+    setTimeout(res, 2000);
+  });
+  const r = await fetch("/api/offer", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }) });
+  const answer = await r.json();
+  await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+  $("state").textContent = "PRIVACY_STANDBY";
+}
+function teardown() {
+  try { dc && dc.close(); } catch {}
+  try { pc && pc.close(); } catch {}
+  localStream && localStream.getTracks().forEach((t) => t.stop());
+  pc = dc = localStream = null;
+  $("connect").disabled = false; $("disconnect").disabled = true;
+  document.querySelectorAll("[data-action],[data-mode]").forEach((b) => (b.disabled = true));
+  $("state").textContent = "DISCONNECTED"; $("state").className = "badge standby";
+}
+$("connect").onclick = () => connect().catch((e) => { log(`connect failed: ${e}`); teardown(); });
+$("disconnect").onclick = teardown;
+document.querySelectorAll("[data-action]").forEach((b) => (b.onclick = () => clientAction(b.dataset.action)));
+document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => clientAction("set_mode", { mode: b.dataset.mode })));
+</script>
+</body>
+</html>

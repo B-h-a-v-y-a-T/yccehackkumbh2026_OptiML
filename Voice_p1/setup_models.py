@@ -1,0 +1,105 @@
+"""Download + cache everything that runs locally. Run once before the demo.
+
+    python setup_models.py            # KWS model, keywords.txt, earcons
+    python setup_models.py --offline  # + faster-whisper weights for MODE=offline
+
+KWS model: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (~3.3 MB of ONNX).
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+import config
+from core.earcons import sleep_chime, wake_chime, write_wav
+
+KWS_NAME = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+KWS_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/{KWS_NAME}.tar.bz2"
+
+# (phrase, boosting score, trigger threshold). The two-word phrase is the
+# loud-hall backup: longer = more acoustic evidence, so it can be more permissive.
+WAKE_PHRASES: list[tuple[str, float, float]] = [
+    ("EDI", config.KWS_KEYWORDS_SCORE, config.KWS_KEYWORDS_THRESHOLD),
+    ("EDDIE", config.KWS_KEYWORDS_SCORE, config.KWS_KEYWORDS_THRESHOLD),
+    ("HEY EDI", config.KWS_KEYWORDS_SCORE + 0.5, round(max(0.2, config.KWS_KEYWORDS_THRESHOLD - 0.1), 3)),
+]
+
+
+def download_kws(dest: Path, force: bool = False) -> None:
+    if (dest / "tokens.txt").exists() and any(dest.glob("encoder*.onnx")) and not force:
+        print(f"[kws] already cached in {dest}")
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / f"{KWS_NAME}.tar.bz2"
+        print(f"[kws] downloading {KWS_URL}")
+        urllib.request.urlretrieve(KWS_URL, archive)
+        with tarfile.open(archive, "r:bz2") as tf:
+            tf.extractall(tmp, filter="data")
+        src = Path(tmp) / KWS_NAME
+        for f in src.iterdir():
+            if f.is_file() and (f.suffix in {".onnx", ".txt", ".model"}):
+                shutil.copy2(f, dest / f.name)
+    print(f"[kws] cached in {dest}")
+
+
+def write_keywords(dest: Path) -> None:
+    try:
+        from sherpa_onnx import text2token
+    except ImportError:
+        sys.exit("[kws] sherpa-onnx (and sentencepiece) required: pip install sherpa-onnx sentencepiece")
+    bpe = dest / "bpe.model"
+    if not bpe.exists():
+        sys.exit(f"[kws] {bpe} missing; re-run with --force")
+    phrases = [p for p, _, _ in WAKE_PHRASES]
+    tokenized = text2token(phrases, tokens=str(dest / "tokens.txt"), tokens_type="bpe", bpe_model=str(bpe))
+    lines = []
+    for (phrase, score, thr), toks in zip(WAKE_PHRASES, tokenized):
+        lines.append(f"{' '.join(map(str, toks))} :{score} #{thr} @{phrase.replace(' ', '_')}")
+    (dest / "keywords_raw.txt").write_text("\n".join(phrases) + "\n", encoding="utf-8")
+    config.KWS_KEYWORDS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[kws] wrote {config.KWS_KEYWORDS_FILE}:")
+    for line in lines:
+        print("      " + line)
+
+
+def write_earcons() -> None:
+    write_wav(config.EARCON_DIR / "wake.wav", wake_chime())
+    write_wav(config.EARCON_DIR / "sleep.wav", sleep_chime())
+    print(f"[earcons] wrote {config.EARCON_DIR}/wake.wav, sleep.wav")
+
+
+def cache_offline() -> None:
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        sys.exit("[offline] pip install -r requirements-offline.txt first")
+    print(f"[offline] caching faster-whisper '{config.OFFLINE_WHISPER_MODEL}' (int8)")
+    WhisperModel(config.OFFLINE_WHISPER_MODEL, device="cpu", compute_type="int8")
+    if not shutil.which("espeak-ng"):
+        print("[offline] note: espeak-ng not on PATH (last-resort voice). e.g. `sudo dnf install espeak-ng`")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--force", action="store_true", help="re-download the KWS model")
+    ap.add_argument("--offline", action="store_true", help="also cache offline parachute models")
+    ap.add_argument("--keywords-only", action="store_true", help="only regenerate keywords.txt")
+    args = ap.parse_args()
+    if not args.keywords_only:
+        download_kws(config.KWS_MODEL_DIR, force=args.force)
+        write_earcons()
+    write_keywords(config.KWS_MODEL_DIR)
+    if args.offline:
+        cache_offline()
+    print("done.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,125 @@
+"""Central configuration for the Person 1 Voice Core.
+
+Every tunable lives here and can be overridden from `.env` / environment.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:  # pragma: no cover - dotenv is a hard dep, but keep tests import-safe
+    pass
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+ROOT = Path(__file__).resolve().parent
+
+# ---------------------------------------------------------------- keys / mode
+SARVAM_API_KEY: str = os.getenv("SARVAM_API_KEY", "")
+SARVAM_PRONUNCIATION_DICT_ID: str = os.getenv("SARVAM_PRONUNCIATION_DICT_ID", "").strip()
+MODE: str = os.getenv("MODE", "cloud").strip().lower()  # cloud | offline
+
+# ---------------------------------------------------------------- audio
+SAMPLE_RATE: int = 16000
+CHANNELS: int = 1
+
+# ---------------------------------------------------------------- wake word (sherpa-onnx KWS)
+KWS_MODEL_DIR: Path = Path(os.getenv("KWS_MODEL_DIR", ROOT / "models" / "kws"))
+KWS_KEYWORDS_FILE: Path = KWS_MODEL_DIR / "keywords.txt"
+KWS_KEYWORDS_SCORE: float = _float("KWS_KEYWORDS_SCORE", 1.5)
+KWS_KEYWORDS_THRESHOLD: float = _float("KWS_KEYWORDS_THRESHOLD", 0.35)
+KWS_NUM_THREADS: int = _int("KWS_NUM_THREADS", 1)
+COOLDOWN_MS: int = _int("COOLDOWN_MS", 800)
+RMS_FLOOR: float = _float("RMS_FLOOR", 0.0015)  # float32 normalised; dead digital silence only
+WAKE_MIN_SPEECH_RMS: float = _float("WAKE_MIN_SPEECH_RMS", 0.006)  # min recent energy to accept a hit
+RING_BUFFER_SECONDS: float = 1.5
+POST_WAKE_TAIL_MS: int = _int("POST_WAKE_TAIL_MS", 400)
+POST_WAKE_SPEECH_RMS: float = _float("POST_WAKE_SPEECH_RMS", 0.01)
+IDLE_SLEEP_SECONDS: float = _float("IDLE_SLEEP_SECONDS", 60.0)
+EARCON_DIR: Path = ROOT / "assets"
+
+SLEEP_PHRASES: tuple[str, ...] = (
+    "bye edi",
+    "sleep edi",
+    "stop session",
+    "pause edi",
+    "thank you edi",
+)
+
+# ---------------------------------------------------------------- turn taking / VAD
+# manual = local Silero VAD marks speech start/end for Sarvam (fast, default).
+# vad    = Sarvam server-side VAD decides turns (measured 2 s start / 5 s end lag).
+STT_ENDPOINTING: str = os.getenv("STT_ENDPOINTING", "manual").strip().lower()
+NOISY_HALL_MIN_WORDS_MODE: bool = _bool("NOISY_HALL_MIN_WORDS_MODE", False)
+TURN_STOP_TIMEOUT_S: float = _float("TURN_STOP_TIMEOUT_S", 0.3)  # resume window after VAD stop
+# Safety net only. 1.5 s fired before slow STT finals (up to 2.3 s seen) and broke turns.
+USER_TURN_STOP_TIMEOUT_S: float = _float("USER_TURN_STOP_TIMEOUT_S", 4.0)
+VAD_THRESHOLD: float = _float("VAD_THRESHOLD", 0.7)  # Silero confidence; 0.5 fired on room chatter
+VAD_MIN_SPEECH_MS: int = _int("VAD_MIN_SPEECH_MS", 300)
+VAD_MIN_VOLUME: float = _float("VAD_MIN_VOLUME", 0.7)  # ignore distant/quiet voices
+CONTEXT_MAX_MESSAGES: int = _int("CONTEXT_MAX_MESSAGES", 8)
+VAD_SILENCE_MS: int = _int("VAD_SILENCE_MS", 400)  # + 0.3 s resume window keeps split phrases in one turn
+
+# ---------------------------------------------------------------- Sarvam models
+STT_MODEL: str = "saaras:v4"
+STT_MODE: str = "codemix"
+STT_STREAM_TYPE: str = "fast"
+# Optional context hint for saaras:v4. OFF by default: an English prompt biased
+# the decoder to English/Roman script (every final came back en-IN + Latin,
+# "Ha are Ohm's law aahe"), which destroys the script signal we detect on.
+STT_PROMPT: str = os.getenv("STT_PROMPT", "").strip()
+LLM_MODEL: str = "sarvam-105b-conversations"
+LLM_TEMPERATURE: float = 0.6
+LLM_MAX_TOKENS: int = 160
+TTS_MODEL: str = "bulbul:v4-flash"
+TTS_VOICE: str = os.getenv("TTS_VOICE", "aparna_hi_customer")
+TTS_VOICE_EN: str = os.getenv("TTS_VOICE_EN", "simran_en_customer")
+TTS_LANGUAGE: str = "hi-IN"
+TTS_MIN_BUFFER_SIZE: int = 30
+TTS_MAX_CHUNK_LENGTH: int = _int("TTS_MAX_CHUNK_LENGTH", 100)  # smaller first chunk -> faster first audio
+TTS_STALL_TIMEOUT_S: float = _float("TTS_STALL_TIMEOUT_S", 10.0)
+ENABLE_MULTI_SCRIPT_TTS_POOL: bool = _bool("ENABLE_MULTI_SCRIPT_TTS_POOL", False)
+MULTI_SCRIPT_POOL_LANGS: tuple[str, ...] = ("ta-IN", "te-IN", "kn-IN")
+
+# ---------------------------------------------------------------- keyterms
+MAX_KEYTERMS: int = 50
+MAX_KEYTERM_CHARS: int = 64
+
+# ---------------------------------------------------------------- sidecar / reconnect
+SIDECAR_TIMEOUT_S: float = 3.0
+RECONNECT_BASE_DELAY_S: float = 0.25
+RECONNECT_MAX_DELAY_S: float = 8.0
+RECONNECT_MAX_ATTEMPTS: int = 8
+
+# ---------------------------------------------------------------- logging
+LOG_DIR: Path = ROOT / "logs"
+METRICS_FILE: Path = LOG_DIR / "session_metrics.jsonl"
+
+# ---------------------------------------------------------------- offline parachute
+OFFLINE_WHISPER_MODEL: str = os.getenv("OFFLINE_WHISPER_MODEL", "tiny")
+OFFLINE_PIPER_VOICE: str = os.getenv("OFFLINE_PIPER_VOICE", "")  # path to .onnx voice
