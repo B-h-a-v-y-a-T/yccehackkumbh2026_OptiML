@@ -1,0 +1,18 @@
+[
+  {"wav": "r01.wav", "say": "Bhai, Dijkstra madhe priority queue kasa work karta hai?", "terms": ["Dijkstra", "priority queue"]},
+  {"wav": "r02.wav", "say": "Kirchhoff ka voltage law yaani KVL samjhao na.", "terms": ["Kirchhoff", "KVL"]},
+  {"wav": "r03.wav", "say": "KCL aur Thevenin theorem mein kya farak hai?", "terms": ["KCL", "Thevenin"]},
+  {"wav": "r04.wav", "say": "Eigenvalue aani eigenvector cha geometric meaning kay aahe?", "terms": ["eigenvalue", "eigenvector"]},
+  {"wav": "r05.wav", "say": "Merge sort ki time complexity O(n log n) kyun hoti hai?", "terms": ["merge sort", "O(n log n)"]},
+  {"wav": "r06.wav", "say": "Memoization aur dynamic programming same cheez hai kya?", "terms": ["memoization", "dynamic programming"]},
+  {"wav": "r07.wav", "say": "Big-O notation simple shabdon mein batao.", "terms": ["Big-O"]},
+  {"wav": "r08.wav", "say": "Impedance aur reactance mein kya difference hai?", "terms": ["impedance", "reactance"]},
+  {"wav": "r09.wav", "say": "Gram-Schmidt process orthonormal basis kaise banata hai?", "terms": ["Gram-Schmidt"]},
+  {"wav": "r10.wav", "say": "Bellman-Ford negative edge handle karta hai, Dijkstra kyun nahi?", "terms": ["Bellman-Ford"]},
+  {"wav": "r11.wav", "say": "Determinant zero asel tar matrix invertible nasto ka?", "terms": ["determinant"]},
+  {"wav": "r12.wav", "say": "Topological sort sirf DAG pe hi kyun chalta hai?", "terms": ["topological sort"]},
+  {"wav": "r13.wav", "say": "Capacitor DC mein open circuit jaisa kyun behave karta hai?", "terms": ["capacitor"]},
+  {"wav": "r14.wav", "say": "SVD aur diagonalization mein kya relation hai?", "terms": ["SVD", "diagonalization"]},
+  {"wav": "r15.wav", "say": "Kruskal aur Prim dono spanning tree banate hain na?", "terms": ["Kruskal", "Prim"]},
+  {"wav": "r16.wav", "say": "Op-amp ka virtual ground concept samjhao.", "terms": ["op-amp"]}
+]

@@ -222,7 +222,7 @@ export function sessionReducer(state: CoreSessionState, action: SessionAction): 
     case 'reset':
       return {
         ...initialSessionState,
-        feed: pushFeed([], { turnId: 0, kind: 'sys', text: '● session reset — mock transport live' }),
+        feed: pushFeed([], { turnId: 0, kind: 'sys', text: '● session reset' }),
       };
   }
 }

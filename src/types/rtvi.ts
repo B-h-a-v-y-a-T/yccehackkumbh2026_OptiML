@@ -34,8 +34,8 @@ export interface FormulaCard {
   title: string;
   /** KaTeX source. */
   latex: string;
-  /** Term to spotlight inside `latex` (LaTeX or plain text). */
-  highlight_term: string;
+  /** Term to spotlight inside `latex` (LaTeX or plain text). voice_full sends null when there is none. */
+  highlight_term: string | null;
   note: string;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;

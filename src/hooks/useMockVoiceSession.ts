@@ -31,6 +31,23 @@ export interface MicDevice {
 
 export type StarterId = 'dsa' | 'circuits' | 'bigO';
 
+/** Extra state + actions only the live `voice_full` transport has. */
+export interface LiveVoiceInfo {
+  /** Privacy gate state from voice_full telemetry. */
+  sessionState: 'PRIVACY_STANDBY' | 'ACTIVE_SESSION' | 'DISCONNECTED';
+  /** voice_full MODE: "cloud" (Sarvam) or "offline" (on-device). */
+  backendMode: string;
+  cloudBytesSent: number;
+  activeKeytermCount: number;
+  error: string | null;
+  botUrl: string;
+  wake: () => void;
+  sleep: () => void;
+  exportNotes: () => void;
+  /** Takes effect on the next connection (voice_full `set_mode`). */
+  setBackendMode: (mode: 'cloud' | 'offline') => void;
+}
+
 export interface VoiceSession {
   state: SessionState;
   /** Person 2 stem_brain view + actions (mode, notes, follow-ups, notices). */
@@ -69,6 +86,8 @@ export interface VoiceSession {
     reset: () => void;
     playDemo: () => void;
   };
+  /** Present only for the live voice_full transport (`useVoiceSession`). */
+  live?: LiveVoiceInfo;
 }
 
 const MIC_DEVICES: MicDevice[] = [

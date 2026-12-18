@@ -10,8 +10,8 @@ import { cn } from '../../lib/cn';
  * Wraps the first occurrence of `term` in `\htmlClass{vs-hl}{…}` so it glows.
  * Falls back to the untouched latex if the term isn't found or the result doesn't parse.
  */
-export function spotlightLatex(latex: string, term: string): string {
-  const t = term.trim();
+export function spotlightLatex(latex: string, term: string | null | undefined): string {
+  const t = (term ?? '').trim();
   if (!t || latex.includes('\\htmlClass')) return latex;
   let from = 0;
   while (from <= latex.length) {

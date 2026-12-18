@@ -1,6 +1,12 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "stemina", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 }
+    { "name": "stemina", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 },
+    {
+      "name": "voice_full",
+      "runtimeExecutable": "voice_full/.venv/Scripts/python.exe",
+      "runtimeArgs": ["voice_full/bot.py", "-t", "webrtc"],
+      "port": 7860
+    }
   ]
 }

@@ -2,6 +2,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Activity, CheckCircle2, Info, NotebookText, PhoneOff, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useMockVoiceSession } from '../../hooks/useMockVoiceSession';
+import type { VoiceSession } from '../../hooks/useMockVoiceSession';
+import { useVoiceSession } from '../../hooks/useVoiceSession';
+import { LiveStatusPill, VoiceModeSwitch } from './LiveStatusPill';
+import type { VoiceMode } from './LiveStatusPill';
 import { VaniVoiceOrb } from '../voice/VaniVoiceOrb';
 import type { VaniOrbState } from '../voice/VaniVoiceOrb';
 import { ThemeToggle } from '../common/ThemeToggle';
@@ -68,14 +72,64 @@ function NoticeToast({ notice, onDone }: { notice: StemNotice | null; onDone: ()
   );
 }
 
+const MODE_KEY = 'stemina.voiceMode';
+
+function initialMode(autoplayDemo?: boolean): VoiceMode {
+  if (autoplayDemo) return 'demo';
+  try {
+    const saved = window.localStorage.getItem(MODE_KEY);
+    if (saved === 'live' || saved === 'demo') return saved;
+  } catch {
+    /* storage disabled */
+  }
+  return import.meta.env.VITE_VOICE_MODE === 'demo' ? 'demo' : 'live';
+}
+
+/**
+ * Studio entry: picks the transport. Live = `voice_full` backend over WebRTC
+ * (`useVoiceSession`), Demo = scripted `useMockVoiceSession`. Both return the
+ * same `VoiceSession`, so the UI below is identical. Switching remounts the
+ * session so only one transport is ever active.
+ */
+export function StudioPage({ onBack, autoplayDemo }: Props) {
+  const [mode, setMode] = useState<VoiceMode>(() => initialMode(autoplayDemo));
+  const onModeChange = (m: VoiceMode) => {
+    try {
+      window.localStorage.setItem(MODE_KEY, m);
+    } catch {
+      /* storage disabled */
+    }
+    setMode(m);
+  };
+  return mode === 'live' ? (
+    <LiveStudio key="live" onBack={onBack} mode={mode} onModeChange={onModeChange} />
+  ) : (
+    <DemoStudio key="demo" onBack={onBack} autoplayDemo={autoplayDemo} mode={mode} onModeChange={onModeChange} />
+  );
+}
+
+interface ViewProps extends Props {
+  mode: VoiceMode;
+  onModeChange: (m: VoiceMode) => void;
+}
+
+function LiveStudio(p: ViewProps) {
+  const session = useVoiceSession();
+  return <StudioView {...p} session={session} />;
+}
+
+function DemoStudio(p: ViewProps) {
+  const session = useMockVoiceSession();
+  return <StudioView {...p} session={session} />;
+}
+
 /**
  * Focused Live Studio: the whiteboard takes ~¾ of the screen, the voice orb sits centred below it.
  * Telemetry opens from the header; the demo simulator stays hidden behind Ctrl+Shift+D.
  */
-export function StudioPage({ onBack, autoplayDemo }: Props) {
-  // ↓ Swap this one line for a real `useVoiceSession()` once the backend exists.
-  const session = useMockVoiceSession();
+function StudioView({ onBack, autoplayDemo, mode, onModeChange, session }: ViewProps & { session: VoiceSession }) {
   const { state, controls, simulator, stem } = session;
+  const live = session.live;
   const orbSize = useOrbSize();
 
   const [hudOpen, setHudOpen] = useState(false);
@@ -108,7 +162,7 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
 
   const ended = state.connection === 'ended';
   const displayOrb: VaniOrbState =
-    ended || state.connection === 'connecting'
+    ended || state.connection === 'connecting' || (live && live.sessionState !== 'ACTIVE_SESSION')
       ? 'IDLE'
       : session.muted && state.orb === 'LISTENING'
         ? 'IDLE'
@@ -125,6 +179,8 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
         </button>
         <KeytermRibbon topic={state.topic} keyterms={state.keyterms} enabled={session.keytermsEnabled} variant="inline" className="hidden flex-1 md:flex" />
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <VoiceModeSwitch mode={mode} onChange={onModeChange} />
+          {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
           <AnimatePresence>
             {stem.state.notes && (
@@ -221,7 +277,7 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
       </AnimatePresence>
 
       {/* Bottom-left demo simulator: collapsed pill by default; Ctrl+Shift+D toggles it open. */}
-      <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} />
+      {!live && <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} />}
 
       <NoticeToast notice={stem.state.notice} onDone={stem.dismissNotice} />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
@@ -238,6 +294,12 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
               <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-rose/10 text-rose"><PhoneOff size={18} /></div>
               <p className="font-medium">Session ended</p>
               <p className="mt-1 text-[13px] text-muted">{state.turnsCompleted} tutor turns · {state.staleDropped} stale events dropped</p>
+              {live?.error && <p className="mx-auto mt-2 max-w-sm text-[12px] text-rose">{live.error}</p>}
+              {live && (
+                <button onClick={() => onModeChange('demo')} className="mt-2 text-[12px] text-muted underline underline-offset-2 hover:text-ink">
+                  No backend? Switch to Demo mode
+                </button>
+              )}
               <div className="mt-4 flex justify-center gap-2">
                 <button onClick={controls.reconnect} className="inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-[13px] font-medium text-canvas"><RotateCcw size={14} /> Reconnect</button>
                 <button onClick={onBack} className="rounded-full border px-4 py-2 text-[13px]">Back home</button>

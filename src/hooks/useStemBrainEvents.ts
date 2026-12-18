@@ -71,6 +71,43 @@ const PERSONALITIES: ReadonlySet<string> = new Set<TeachingPersonality>(['intuit
 const CARD_TYPES: ReadonlySet<string> = new Set(['formula_card', 'code_highlight', 'mini_plot', 'recovery_prompt']);
 const CARD_TIMEOUT_MS = 10_000;
 
+const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+
+/**
+ * Fills the optional / nullable card fields voice_full may send as null or omit
+ * (`highlight_term`, `note`, `follow_ups`, axis labels, …) so views never crash.
+ */
+function normalizeCard(c: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    ...c,
+    follow_ups: isStrArr(c.follow_ups) ? c.follow_ups : [],
+    misconception_alert:
+      isObj(c.misconception_alert) && typeof c.misconception_alert.claimed === 'string' && typeof c.misconception_alert.correction === 'string'
+        ? c.misconception_alert
+        : null,
+  };
+  switch (c.card_type) {
+    case 'formula_card':
+      out.highlight_term = typeof c.highlight_term === 'string' && c.highlight_term.trim() ? c.highlight_term : null;
+      out.note = str(c.note);
+      break;
+    case 'code_highlight':
+      out.language = str(c.language, 'text');
+      out.highlight_lines = (c.highlight_lines as unknown[]).filter((n): n is number => typeof n === 'number');
+      break;
+    case 'mini_plot':
+      out.plot_kind = str(c.plot_kind);
+      out.x_label = str(c.x_label, 'x');
+      out.y_label = str(c.y_label, 'y');
+      out.params = isObj(c.params) ? c.params : {};
+      out.series = (c.series as unknown[]).filter(
+        (s): s is { name: string; points: unknown[] } => isObj(s) && Array.isArray(s.points),
+      ).map((s) => ({ name: str(s.name, 'series'), points: s.points.filter((p) => isObj(p) && typeof p.x === 'number' && typeof p.y === 'number') }));
+      break;
+  }
+  return out;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -98,7 +135,7 @@ export function parseStemBrainMessage(raw: unknown): StemRoutedMessage | null {
       if (c.card_type === 'formula_card' && typeof c.latex !== 'string') return null;
       if (c.card_type === 'code_highlight' && (!isStrArr(c.code) || !Array.isArray(c.highlight_lines))) return null;
       if (c.card_type === 'mini_plot' && !Array.isArray(c.series)) return null;
-      return p as unknown as StemRoutedMessage;
+      return { ...p, card: normalizeCard(c) } as unknown as StemRoutedMessage;
     }
     case 'mode_update':
       return typeof p.personality === 'string' && PERSONALITIES.has(p.personality) && typeof p.socratic === 'boolean'
@@ -114,6 +151,11 @@ export function parseStemBrainMessage(raw: unknown): StemRoutedMessage | null {
 interface Options {
   /** Mirrors accepted / dropped messages into the telemetry feed. */
   onLog?: (entry: StemBrainLogEntry) => void;
+  /**
+   * Custom transport for follow-up chips (used by `useVoiceSession`, which talks
+   * raw WebRTC/RTVI instead of a PipecatClientProvider). Return true if sent.
+   */
+  sendFollowUp?: (text: string, turnId: number) => boolean;
 }
 
 export interface StemBrainEvents {
@@ -135,11 +177,13 @@ export interface StemBrainEvents {
   liveAvailable: boolean;
 }
 
-export function useStemBrainEvents({ onLog }: Options = {}): StemBrainEvents {
+export function useStemBrainEvents({ onLog, sendFollowUp }: Options = {}): StemBrainEvents {
   const [state, setState] = useState<StemBrainState>(initialStemBrainState);
   const latestTurnIdRef = useRef<number>(0);
   const onLogRef = useRef(onLog);
   onLogRef.current = onLog;
+  const sendFollowUpRef = useRef(sendFollowUp);
+  sendFollowUpRef.current = sendFollowUp;
   const noticeSeq = useRef(0);
   const client = usePipecatClient();
   const clientRef = useRef(client);
@@ -217,7 +261,9 @@ export function useStemBrainEvents({ onLog }: Options = {}): StemBrainEvents {
     (text: string) => {
       setState((s) => ({ ...s, suggestedFollowUp: text }));
       const c = clientRef.current;
-      if (c?.connected) {
+      if (sendFollowUpRef.current?.(text, latestTurnIdRef.current)) {
+        notify(`Asked the tutor: “${text}”`, 'ok');
+      } else if (c?.connected) {
         c.sendClientMessage('follow_up', { text, turn_id: latestTurnIdRef.current });
         notify(`Asked the tutor: “${text}”`, 'ok');
       } else {
@@ -252,8 +298,8 @@ export function useStemBrainEvents({ onLog }: Options = {}): StemBrainEvents {
       notify,
       dismissNotice,
       reset,
-      liveAvailable: Boolean(client),
+      liveAvailable: Boolean(client) || Boolean(sendFollowUp),
     }),
-    [state, handleStemBrainMessage, onUserStartedSpeaking, markCardPending, chooseFollowUp, notify, dismissNotice, reset, client],
+    [state, handleStemBrainMessage, onUserStartedSpeaking, markCardPending, chooseFollowUp, notify, dismissNotice, reset, client, sendFollowUp],
   );
 }

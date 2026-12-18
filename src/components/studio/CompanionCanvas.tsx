@@ -1,4 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { Component } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { Code2, LineChart, Loader2, Sigma, Waves } from 'lucide-react';
 import type { StemCard } from '../../types/rtvi';
 import type { StarterId } from '../../hooks/useMockVoiceSession';
@@ -69,6 +71,24 @@ function EmptyState({ onStarter }: { onStarter?: (id: StarterId) => void }) {
 }
 
 /** Calm card container that cross-morphs between the 4 contract card types. */
+/** One malformed server card must never blank the whole Studio. */
+class CardErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[companion] card failed to render', error, info.componentStack);
+  }
+  render() {
+    return this.state.failed ? (
+      <div className="grid h-full place-items-center text-center text-[14px] text-muted">This visual could not be drawn — keep asking, the next one will.</div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
 export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter, cardLoading, onFollowUp, selectedFollowUp }: Props) {
   return (
     <div className="relative h-full min-h-0 overflow-hidden rounded-[22px] border bg-panel p-[clamp(16px,2.2vw,28px)] shadow-card">
@@ -83,7 +103,9 @@ export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter
           transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
         >
           {card ? (
-            <CardView card={card} size="lg" onRecoveryChoose={onRecoveryChoose} onFollowUp={onFollowUp} selectedFollowUp={selectedFollowUp} />
+            <CardErrorBoundary>
+              <CardView card={card} size="lg" onRecoveryChoose={onRecoveryChoose} onFollowUp={onFollowUp} selectedFollowUp={selectedFollowUp} />
+            </CardErrorBoundary>
           ) : (
             <EmptyState onStarter={onStarter} />
           )}
