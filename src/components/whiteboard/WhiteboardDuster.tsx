@@ -43,13 +43,15 @@ const DUST_MOTES = Array.from({ length: 14 }, (_, i) => ({
 export function WhiteboardDusterSweep({
   active,
   variant = 'zone',
+  durationMs,
   onComplete,
 }: {
   active: boolean;
   variant?: 'zone' | 'full';
+  durationMs?: number;
   onComplete?: () => void;
 }) {
-  const duration = variant === 'full' ? 0.85 : 0.62;
+  const duration = durationMs ? durationMs / 1000 : variant === 'full' ? 0.65 : 0.52;
 
   useEffect(() => {
     if (!active || !onComplete) return;

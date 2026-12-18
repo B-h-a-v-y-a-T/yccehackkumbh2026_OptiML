@@ -250,11 +250,13 @@ export function ChoreographedWhiteboard({
   const [zones, setZones] = useState<ZoneMap>(makeEmptyZones);
   const [phase, setPhase] = useState<ChoreographyPhase>('idle');
   const [tool, setTool] = useState<WhiteboardTool>('view');
-  const [autoWipeLock, setAutoWipeLock] = useState<boolean>(true);
+  // Default: Auto-Wipe ON so every new question cleanly sweeps the board and draws fresh content.
+  const [autoWipeLock, setAutoWipeLock] = useState<boolean>(false);
   const [penSpeed, setPenSpeed] = useState<PenSpeed>('normal');
   const [fullWiping, setFullWiping] = useState(false);
   const [pendingTopic, setPendingTopic] = useState<WhiteboardPendingTopic | null>(null);
   const [interrupted, setInterrupted] = useState(false);
+  const pendingAutoDrawRef = useRef<StemCard | null>(null);
 
   // Choreography progressive sub-stages
   const [p1Stage, setP1Stage] = useState<'formula' | 'def' | 'done'>('formula');
@@ -287,6 +289,8 @@ export function ChoreographedWhiteboard({
   zonesRef.current = zones;
   const penSpeedRef = useRef(penSpeed);
   penSpeedRef.current = penSpeed;
+  const fullWipingRef = useRef(fullWiping);
+  fullWipingRef.current = fullWiping;
 
   const hasWrittenContent = useMemo(
     () => Object.values(zones).some((z) => z.status === 'written' || z.status === 'writing' || z.status === 'rubbed_ready'),
@@ -308,23 +312,31 @@ export function ChoreographedWhiteboard({
     return !z || z.kind === 'formula_anchor' || z.kind === 'doubt_solution';
   }, [zones.top_left_anchor.content]);
 
-  // ── Barge-in handling: freeze/settle current pen stroke cleanly ───────────
+  // ── Barge-in handling: settle active writing cleanly (never freeze half-word!) ──
   const prevBargeRef = useRef(bargeInNonce);
   useEffect(() => {
     if (bargeInNonce === prevBargeRef.current) return;
     prevBargeRef.current = bargeInNonce;
     clearTimers();
-    setInterrupted(true);
     setPenActive(false);
     setRubbedWriting(null);
+    setP1Stage('done');
+    setP2Stage('done');
+    setP3Stage('done');
+    setRevealedSteps(99);
     setZones((prev) => {
       const next = { ...prev };
       (Object.keys(next) as WhiteboardZoneId[]).forEach((k) => {
-        if (next[k].status === 'writing') {
+        if (next[k].content && (next[k].status === 'writing' || next[k].status === 'empty')) {
           next[k] = { ...next[k], status: 'written', locked: true };
         }
       });
       return next;
+    });
+    setPhase((p) => {
+      if (p === 'idle') return 'idle';
+      const z = zonesRef.current;
+      return z.right_problem.content || z.right_steps.content ? 'phase3_example' : 'phase2_docked';
     });
   }, [bargeInNonce, clearTimers]);
 
@@ -530,30 +542,30 @@ export function ChoreographedWhiteboard({
       return;
     }
 
-    // Priority 2: Explicit new-topic append or unrelated topic when Auto-Wipe Lock is ON
-    const currentlyWritten = Object.values(currentZones).some((z) => z.status === 'written' || z.status === 'writing');
-    const sameSubjectHint =
-      Boolean(activeLessonTitleRef.current) &&
-      (activeLessonTitleRef.current === card.title ||
-        card.title.toLowerCase().includes(activeLessonTitleRef.current.split(/[·:(]/)[0].trim().toLowerCase()));
-
-    if (
-      currentlyWritten &&
-      autoWipeLock &&
-      action !== 'choreograph_lesson' &&
-      !sameSubjectHint &&
-      card.card_type !== 'recovery_prompt'
-    ) {
-      setPendingTopic({
-        card,
-        cardVersion,
-        targetZone,
-        action,
-      });
+    // Priority 2: Board already has content on screen (or is currently wiping).
+    if (fullWipingRef.current && card.card_type !== 'recovery_prompt') {
+      pendingAutoDrawRef.current = card;
+      return;
+    }
+    const currentlyWritten = Object.values(currentZones).some(
+      (z) => z.status === 'written' || z.status === 'writing',
+    );
+    if (currentlyWritten && card.card_type !== 'recovery_prompt') {
+      if (autoWipeLock && action !== 'choreograph_lesson') {
+        // Explicit Protect Lock is ON: ask user before wiping previous board.
+        setPendingTopic({ card, cardVersion, targetZone, action });
+        return;
+      }
+      // Default classroom behavior: wipe the previous board fully with the duster,
+      // then immediately draw the newly asked question's content cleanly!
+      clearTimers();
+      setPenActive(false);
+      pendingAutoDrawRef.current = card;
+      setFullWiping(true);
       return;
     }
 
-    // Otherwise run full choreographed lesson (or replace right side cleanly if same topic variant)
+    // Empty board -> run full choreographed lesson directly
     runLessonChoreography(card);
   }, [
     card,
@@ -764,6 +776,12 @@ export function ChoreographedWhiteboard({
     setPhase('idle');
     setTool('view');
     activeLessonTitleRef.current = '';
+    const autoNext = pendingAutoDrawRef.current;
+    pendingAutoDrawRef.current = null;
+    if (autoNext) {
+      runLessonChoreography(autoNext);
+      return;
+    }
     if (pendingTopic) {
       const next = pendingTopic;
       setPendingTopic(null);
@@ -902,8 +920,8 @@ export function ChoreographedWhiteboard({
             transition={{ type: 'spring', stiffness: 260, damping: 28 }}
             className="w-full max-w-2xl rounded-2xl border bg-canvas/80 p-6 text-center shadow-card"
           >
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-tomato/10 px-3 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-tomato-600 dark:text-tomato-400">
-              {anchorContent.title}
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-tomato/10 px-3 py-0.5 font-mono text-[11px] font-medium tracking-[0.06em] text-tomato-600 dark:text-tomato-400">
+              <PenText text={anchorContent.title} active={false} done speed="instant" />
             </div>
             {anchorContent.latex && (
               <PenSweepReveal

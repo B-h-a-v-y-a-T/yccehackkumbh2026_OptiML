@@ -153,6 +153,10 @@ export function PenText({
   const [revealed, setRevealed] = useState(() => (done || speed === 'instant' ? totalSteps : 0));
   const caretRef = useRef<HTMLSpanElement | null>(null);
   const doneNotifiedRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const onCaretMoveRef = useRef(onCaretMove);
+  onCaretMoveRef.current = onCaretMove;
 
   useEffect(() => {
     doneNotifiedRef.current = false;
@@ -169,12 +173,10 @@ export function PenText({
 
   useEffect(() => {
     if (done || interrupted || speed === 'instant') {
-      if (done || speed === 'instant') {
-        setRevealed(totalSteps);
-        if (active && !doneNotifiedRef.current) {
-          doneNotifiedRef.current = true;
-          onDone?.();
-        }
+      setRevealed(totalSteps);
+      if (active && !doneNotifiedRef.current) {
+        doneNotifiedRef.current = true;
+        onDoneRef.current?.();
       }
       return;
     }
@@ -183,33 +185,32 @@ export function PenText({
     if (revealed >= totalSteps) {
       if (!doneNotifiedRef.current) {
         doneNotifiedRef.current = true;
-        onDone?.();
+        onDoneRef.current?.();
       }
       return;
     }
 
     const delay = SPEED_CHAR_MS[speed];
     const id = window.setTimeout(() => {
-      // Reveal 1–2 chars per tick so natural sentences stay crisp and never lag.
-      setRevealed((r) => Math.min(totalSteps, r + (speed === 'fast' ? 3 : 2)));
+      setRevealed((r) => Math.min(totalSteps, r + (speed === 'fast' ? 4 : 3)));
     }, delay);
     return () => window.clearTimeout(id);
-  }, [active, done, interrupted, speed, revealed, totalSteps, onDone]);
+  }, [active, done, interrupted, speed, revealed, totalSteps]);
 
   useLayoutEffect(() => {
     if (!active || interrupted || done || speed === 'instant') return;
     const caret = caretRef.current;
     const board = boardRef?.current;
-    if (!caret || !board || !onCaretMove) return;
+    if (!caret || !board || !onCaretMoveRef.current) return;
     const cRect = caret.getBoundingClientRect();
     const bRect = board.getBoundingClientRect();
     if (cRect.height > 0) {
-      onCaretMove({
+      onCaretMoveRef.current({
         x: cRect.left - bRect.left,
         y: cRect.top - bRect.top + cRect.height * 0.72,
       });
     }
-  }, [revealed, active, interrupted, done, speed, boardRef, onCaretMove]);
+  }, [revealed, active, interrupted, done, speed, boardRef]);
 
   let remaining = revealed;
   const rendered: ReactNode[] = [];
@@ -271,14 +272,18 @@ export function PenSweepReveal({
   const [pct, setPct] = useState(() => (done || speed === 'instant' ? 100 : 0));
   const boxRef = useRef<HTMLDivElement | null>(null);
   const doneRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const onCaretMoveRef = useRef(onCaretMove);
+  onCaretMoveRef.current = onCaretMove;
 
   useEffect(() => {
     doneRef.current = false;
-    if (done || speed === 'instant') {
+    if (done || interrupted || speed === 'instant') {
       setPct(100);
       if (active && !doneRef.current) {
         doneRef.current = true;
-        onDone?.();
+        onDoneRef.current?.();
       }
       return;
     }
@@ -286,7 +291,6 @@ export function PenSweepReveal({
       setPct(0);
       return;
     }
-    if (interrupted) return;
 
     const duration = Math.max(120, SPEED_SWEEP_MS[speed]);
     const t0 = performance.now();
@@ -299,10 +303,10 @@ export function PenSweepReveal({
 
       const el = boxRef.current;
       const board = boardRef?.current;
-      if (el && board && onCaretMove) {
+      if (el && board && onCaretMoveRef.current) {
         const er = el.getBoundingClientRect();
         const br = board.getBoundingClientRect();
-        onCaretMove({
+        onCaretMoveRef.current({
           x: er.left - br.left + er.width * eased,
           y: er.top - br.top + er.height * 0.55 + Math.sin(p * Math.PI * 6) * 3,
         });
@@ -312,12 +316,12 @@ export function PenSweepReveal({
         raf = requestAnimationFrame(step);
       } else if (!doneRef.current) {
         doneRef.current = true;
-        onDone?.();
+        onDoneRef.current?.();
       }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [active, done, interrupted, speed, boardRef, onCaretMove, onDone]);
+  }, [active, done, interrupted, speed, boardRef]);
 
   const insetRight = Math.max(0, 100 - pct);
 

@@ -125,13 +125,13 @@ def _normalize_classroom_fields(card: dict[str, Any]) -> tuple[str, dict[str, An
             and ans.strip()
             and isinstance(steps_raw, list)
         ):
-            steps = [str(s).strip() for s in steps_raw if isinstance(s, (str, int, float)) and str(s).strip()][:6]
+            steps = [_fix_latex_escapes(str(s)) for s in steps_raw if isinstance(s, (str, int, float)) and str(s).strip()][:6]
             if steps:
                 difficulty = diff_raw if diff_raw in ("easy", "medium", "hard") else "medium"
                 solved_example = {
-                    "problem": prob.strip(),
+                    "problem": _fix_latex_escapes(prob),
                     "steps": steps,
-                    "answer": ans.strip(),
+                    "answer": _fix_latex_escapes(ans),
                     "difficulty": difficulty,
                 }
     return concept_breakdown, solved_example
@@ -170,6 +170,22 @@ def _normalize_optional_fields(
     return follow_ups, misconception_alert
 
 
+def _fix_latex_escapes(text: str) -> str:
+    """Restore accidental single-escaped JSON control chars like `\text`, `\times`, `\theta`, `\frac`."""
+    if not text:
+        return ""
+    s = text.replace("\t", r"\t").replace("\f", r"\f").replace("\b", r"\b")
+    return s.strip()
+
+
+def _clean_plain_title(title: str) -> str:
+    """Strip inline LaTeX/$ wrappers if an LLM puts equations into the plain-text card title."""
+    t = _fix_latex_escapes(title)
+    t = re.sub(r"\$[^$]*\$", "", t)
+    t = re.sub(r"\s*[:\-–|]+\s*$", "", t).strip()
+    return t or _fix_latex_escapes(title).replace("$", "").strip()
+
+
 def validate_card(card: dict[str, Any]) -> dict[str, Any]:
     """Strictly validate and normalize a card against the 3 locked UI schemas."""
     if not isinstance(card, dict):
@@ -189,15 +205,16 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("formula_card 'highlight_term' must be str or None")
         if not isinstance(note, str):
             raise ValueError("formula_card 'note' must be str")
-        follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
+        clean_title = _clean_plain_title(title)
+        follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, clean_title)
         concept_breakdown, solved_example = _normalize_classroom_fields(card)
         return {
             "card_type": "formula_card",
-            "title": title.strip(),
-            "latex": latex.strip(),
-            "highlight_term": highlight_term.strip() if isinstance(highlight_term, str) and highlight_term.strip() else None,
-            "note": note.strip(),
-            "concept_breakdown": concept_breakdown,
+            "title": clean_title,
+            "latex": _fix_latex_escapes(latex),
+            "highlight_term": _fix_latex_escapes(highlight_term) if isinstance(highlight_term, str) and highlight_term.strip() else None,
+            "note": _fix_latex_escapes(note),
+            "concept_breakdown": _fix_latex_escapes(concept_breakdown),
             "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
@@ -642,23 +659,29 @@ class VisualSidecar:
             '2) {"card_type":"code_highlight","title":str,"language":str,"code":[str],"highlight_lines":[int],"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
             '3) {"card_type":"mini_plot","title":str,"plot_kind":str,"series":[{"name":str,"points":[{"x":num,"y":num}]}],"x_label":str,"y_label":str,"params":dict,"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
             "Rules:\n"
+            "- Answer ONLY the student's current query directly. Do NOT carry over unrelated prior topics.\n"
+            "- 'title' must be crisp plain text (NO $ or LaTeX inside 'title').\n"
+            "- In JSON strings, always double-escape LaTeX backslashes (e.g. `\\\\frac`, `\\\\text{net}`).\n"
             "- ALWAYS include a clear `concept_breakdown` and a concrete, step-by-step numeric/trace `solved_example` (`problem`, 3-5 `steps`, `answer`).\n"
             "- Use `$...$` for inline math inside strings (`steps`, `problem`, `answer`, `concept_breakdown`).\n"
-            "- If the student asks for another question or an easier example, DO NOT repeat any previously solved problem; solve a brand-new problem (much simpler numbers/everyday analogy if easy/simpler was requested).\n"
+            "- If asked for another question or an easier example, solve a brand-new problem (much simpler numbers/everyday analogy if easy/simpler was requested).\n"
             "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'."
         )
-        prior_title = (self.current_card or {}).get("title") or "none"
-        prior_probs = " | ".join(self.recent_problems[-4:]) if self.recent_problems else "none"
-        easier_flag = "YES (use super-simple beginner numbers & intuition)" if _wants_easier_example(transcript) else "no"
-        another_flag = "YES (solve a completely NEW problem)" if _wants_another_question(transcript) else "no"
-        user_msg = (
-            f"Active topic: {topic}\n"
-            f"Current whiteboard title: {prior_title}\n"
-            f"Previously solved (DO NOT repeat): {prior_probs}\n"
-            f"Student wants another problem: {another_flag}\n"
-            f"Student wants easier example: {easier_flag}\n"
-            f"Student query: {transcript}"
-        )
+        wants_another = _wants_another_question(transcript)
+        wants_easier = _wants_easier_example(transcript)
+        if wants_another or wants_easier:
+            prior_title = (self.current_card or {}).get("title") or "none"
+            prior_probs = " | ".join(self.recent_problems[-4:]) if self.recent_problems else "none"
+            user_msg = (
+                f"Active topic: {topic}\n"
+                f"Current whiteboard title: {prior_title}\n"
+                f"Previously solved (DO NOT repeat): {prior_probs}\n"
+                f"Student wants another problem: {'YES' if wants_another else 'no'}\n"
+                f"Student wants easier example: {'YES (use super-simple beginner numbers)' if wants_easier else 'no'}\n"
+                f"Student query: {transcript}"
+            )
+        else:
+            user_msg = f"Student query: {transcript}\nDomain hint: {topic}"
         payload = json.dumps(
             {
                 "model": model,
