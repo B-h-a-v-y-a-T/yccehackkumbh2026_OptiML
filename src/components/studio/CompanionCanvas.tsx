@@ -115,10 +115,10 @@ export function CompanionCanvas({
   const showBlockedBanner = guardrail?.decision === 'OUT_OF_CONTEXT' && !guardrail.dismissed;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] border bg-panel p-[clamp(12px,1.6vw,20px)] shadow-card">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] border border-[#E2DAC9] bg-[#FCF9F2] p-[clamp(14px,1.8vw,22px)] shadow-card dark:border-white/10 dark:bg-[#14171E]">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-dots opacity-60 [mask-image:radial-gradient(80%_70%_at_50%_50%,transparent_40%,#000)]"
+        className="pointer-events-none absolute inset-0 bg-dots opacity-45 [mask-image:radial-gradient(85%_75%_at_50%_50%,transparent_35%,#000)]"
       />
       <AnimatePresence>
         {showBlockedBanner && (

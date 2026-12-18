@@ -222,7 +222,7 @@ export function InteractiveRubOverlay({
         setCursor(null);
       }}
       style={{ cursor: 'none', touchAction: 'none' }}
-      className="group absolute inset-0 z-20 overflow-hidden rounded-2xl border-2 border-dashed border-tomato/45 bg-tomato/[0.03] transition hover:border-tomato/80"
+      className="group absolute inset-0 z-20 overflow-hidden rounded-xl border-2 border-dashed border-tomato/40 bg-tomato/[0.025] transition hover:border-tomato/75"
     >
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
 
@@ -291,12 +291,12 @@ export function RubbedReadyPlaceholder({
   };
 
   return (
-    <div className="flex h-full min-h-[110px] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-dusk/35 bg-canvas/55 p-4 text-center">
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-dusk/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-dusk dark:text-dusk-300">
-        <Mic size={10} /> {zoneLabel} cleared
+    <div className="flex h-full min-h-[110px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--ink-blue)]/35 bg-[var(--ink-blue)]/[0.025] p-4 text-center">
+      <div className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-blue)]">
+        <Mic size={11} /> {zoneLabel} wiped clean
       </div>
-      <p className="indic max-w-xs text-[12.5px] leading-snug text-muted">
-        Space cleared — Ask your doubt by voice or type below to solve right here
+      <p className="font-marker max-w-xs text-[15px] leading-snug text-muted">
+        Space cleared — Ask your doubt by voice or write below to solve right here
       </p>
       {onAskDoubt && (
         <form
@@ -304,14 +304,14 @@ export function RubbedReadyPlaceholder({
             e.preventDefault();
             submit();
           }}
-          className="mt-0.5 flex w-full max-w-sm items-center gap-1.5 rounded-full border bg-panel px-2.5 py-1 shadow-sm focus-within:border-tomato/60"
+          className="mt-0.5 flex w-full max-w-sm items-center gap-1.5 border-b-2 border-[var(--ink-blue)]/40 bg-transparent px-1 py-1 focus-within:border-tomato"
         >
           <input
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="e.g. What if friction is 6 N?"
-            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink placeholder:text-muted/65 focus:outline-none"
+            className="font-marker min-w-0 flex-1 bg-transparent text-[15px] text-[var(--ink-navy)] placeholder:text-muted/60 focus:outline-none"
           />
           <button
             type="submit"

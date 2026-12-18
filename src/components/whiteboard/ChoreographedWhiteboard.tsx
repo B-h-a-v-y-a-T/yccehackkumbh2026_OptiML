@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   BookOpenCheck,
-  CheckCircle2,
+  Check,
   Eraser,
   GraduationCap,
   ShieldCheck,
@@ -32,8 +32,8 @@ import { MiniPlotView } from '../cards/MiniPlotView';
 import { RecoveryPromptView } from '../cards/RecoveryPromptView';
 import { InteractiveRubOverlay, RubbedReadyPlaceholder, WhiteboardToolDock } from './InteractiveRubLayer';
 import { WhiteboardDusterSweep } from './WhiteboardDuster';
-import { PenSweepReveal, PenText, WhiteboardPenOverlay } from './WhiteboardPenWriter';
-import type { PenPoint } from './WhiteboardPenWriter';
+import { MarkerUnderline, PenSweepReveal, PenText, WhiteboardPenOverlay } from './WhiteboardPenWriter';
+import type { MarkerTone, PenPoint } from './WhiteboardPenWriter';
 
 export type WhiteboardCommand =
   | { nonce: number; type: 'rub_zone'; zoneId: WhiteboardZoneId }
@@ -44,12 +44,12 @@ interface Props {
   cardVersion: number;
   lastUiMorph?: { turnId: number; targetZone?: WhiteboardTargetZone; action?: WhiteboardAction } | null;
   bargeInNonce?: number;
+  boardCommand?: WhiteboardCommand | null;
   onRecoveryChoose: (optionId: string) => void;
   onStarter?: (id: StarterId) => void;
   onFollowUp?: (text: string) => void;
   selectedFollowUp?: string | null;
   guardrail?: GuardrailState | null;
-  boardCommand?: WhiteboardCommand | null;
   emptyState: React.ReactNode;
 }
 
@@ -76,20 +76,20 @@ const ZONE_LABELS: Record<WhiteboardZoneId, string> = {
   top_left_anchor: 'Formula',
   bottom_left_concept: 'Concept',
   right_problem: 'Problem',
-  right_steps: 'Solved Steps',
+  right_steps: 'Solution',
 };
 
 function splitConceptBullets(text: string): string[] {
   const clean = text.trim();
   if (!clean) return [];
-  const sentences = clean
+  return clean
     .split(/(?<=[.!?])\s+(?=[A-Z0-9$])/g)
     .map((s) => s.trim())
-    .filter(Boolean);
-  return sentences.slice(0, 3);
+    .filter(Boolean)
+    .slice(0, 3);
 }
 
-/** Converts any `StemCard` payload into the 4 spatial classroom Board Zones. */
+/** Converts any `StemCard` payload into 4 open-whiteboard classroom zones. */
 function cardToZones(card: StemCard): {
   anchor: BoardBlock;
   concept: BoardBlock | null;
@@ -110,30 +110,14 @@ function cardToZones(card: StemCard): {
     const bullets = splitConceptBullets(card.concept_breakdown || card.note || '');
     const concept: BoardBlock | null =
       bullets.length > 0 || misconception
-        ? {
-            kind: 'concept_notes',
-            title: 'Key Intuition',
-            bullets,
-            misconception,
-          }
+        ? { kind: 'concept_notes', title: 'Concept & Intuition', bullets, misconception }
         : null;
     const ex = card.solved_example;
     const problem: BoardBlock | null = ex
-      ? {
-          kind: 'problem_box',
-          title: 'Classroom Example',
-          problem: ex.problem,
-          difficulty: ex.difficulty ?? 'medium',
-        }
+      ? { kind: 'problem_box', title: 'Example Problem', problem: ex.problem, difficulty: ex.difficulty ?? 'medium' }
       : null;
     const steps: BoardBlock | null = ex
-      ? {
-          kind: 'worked_steps',
-          title: 'Step-by-Step Solution',
-          steps: ex.steps,
-          answer: ex.answer,
-          difficulty: ex.difficulty ?? 'medium',
-        }
+      ? { kind: 'worked_steps', title: 'Solution', steps: ex.steps, answer: ex.answer, difficulty: ex.difficulty ?? 'medium' }
       : null;
     return { anchor, concept, problem, steps };
   }
@@ -142,32 +126,13 @@ function cardToZones(card: StemCard): {
     const bullets = splitConceptBullets(card.concept_breakdown || '');
     const ex = card.solved_example;
     return {
-      anchor: {
-        kind: 'code_block',
-        title: card.title,
-        codeCard: card,
-        misconception,
-      },
-      concept:
-        bullets.length > 0
-          ? {
-              kind: 'concept_notes',
-              title: 'How It Works',
-              bullets,
-              misconception,
-            }
-          : null,
+      anchor: { kind: 'code_block', title: card.title, codeCard: card, misconception },
+      concept: bullets.length > 0 ? { kind: 'concept_notes', title: 'How It Works', bullets, misconception } : null,
       problem: ex
         ? { kind: 'problem_box', title: 'Dry-Run Problem', problem: ex.problem, difficulty: ex.difficulty ?? 'medium' }
         : null,
       steps: ex
-        ? {
-            kind: 'worked_steps',
-            title: 'Step-by-Step Trace',
-            steps: ex.steps,
-            answer: ex.answer,
-            difficulty: ex.difficulty ?? 'medium',
-          }
+        ? { kind: 'worked_steps', title: 'Trace Steps', steps: ex.steps, answer: ex.answer, difficulty: ex.difficulty ?? 'medium' }
         : null,
     };
   }
@@ -176,27 +141,13 @@ function cardToZones(card: StemCard): {
     const bullets = splitConceptBullets(card.concept_breakdown || '');
     const ex = card.solved_example;
     return {
-      anchor: {
-        kind: 'plot_block',
-        title: card.title,
-        plotCard: card,
-        misconception,
-      },
-      concept:
-        bullets.length > 0
-          ? { kind: 'concept_notes', title: 'Graph Intuition', bullets, misconception }
-          : null,
+      anchor: { kind: 'plot_block', title: card.title, plotCard: card, misconception },
+      concept: bullets.length > 0 ? { kind: 'concept_notes', title: 'Graph Intuition', bullets, misconception } : null,
       problem: ex
         ? { kind: 'problem_box', title: 'Worked Problem', problem: ex.problem, difficulty: ex.difficulty ?? 'medium' }
         : null,
       steps: ex
-        ? {
-            kind: 'worked_steps',
-            title: 'Step-by-Step Solution',
-            steps: ex.steps,
-            answer: ex.answer,
-            difficulty: ex.difficulty ?? 'medium',
-          }
+        ? { kind: 'worked_steps', title: 'Solution', steps: ex.steps, answer: ex.answer, difficulty: ex.difficulty ?? 'medium' }
         : null,
     };
   }
@@ -209,7 +160,6 @@ function cardToZones(card: StemCard): {
   };
 }
 
-/** Builds a compact doubt-solution block for a rubbed-ready zone from any incoming `StemCard`. */
 function cardToDoubtBlock(card: StemCard): BoardBlock {
   if (card.card_type === 'formula_card' || card.card_type === 'code_highlight' || card.card_type === 'mini_plot') {
     const ex = card.solved_example;
@@ -225,11 +175,7 @@ function cardToDoubtBlock(card: StemCard): BoardBlock {
       misconception: card.misconception_alert ?? null,
     };
   }
-  return {
-    kind: 'doubt_solution',
-    title: card.title,
-    definition: card.question,
-  };
+  return { kind: 'doubt_solution', title: card.title, definition: card.question };
 }
 
 export function ChoreographedWhiteboard({
@@ -237,11 +183,11 @@ export function ChoreographedWhiteboard({
   cardVersion,
   lastUiMorph,
   bargeInNonce = 0,
+  boardCommand,
   onRecoveryChoose,
   onFollowUp,
   selectedFollowUp,
   guardrail,
-  boardCommand,
   emptyState,
 }: Props) {
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -250,24 +196,24 @@ export function ChoreographedWhiteboard({
   const [zones, setZones] = useState<ZoneMap>(makeEmptyZones);
   const [phase, setPhase] = useState<ChoreographyPhase>('idle');
   const [tool, setTool] = useState<WhiteboardTool>('view');
-  // Default: Auto-Wipe ON so every new question cleanly sweeps the board and draws fresh content.
+  // Default: Auto-Wipe ON so every new question wipes cleanly and draws fresh content.
   const [autoWipeLock, setAutoWipeLock] = useState<boolean>(false);
   const [penSpeed, setPenSpeed] = useState<PenSpeed>('normal');
   const [fullWiping, setFullWiping] = useState(false);
   const [pendingTopic, setPendingTopic] = useState<WhiteboardPendingTopic | null>(null);
-  const [interrupted, setInterrupted] = useState(false);
   const pendingAutoDrawRef = useRef<StemCard | null>(null);
 
   // Choreography progressive sub-stages
   const [p1Stage, setP1Stage] = useState<'formula' | 'def' | 'done'>('formula');
   const [p2Stage, setP2Stage] = useState<'docking' | 'concept' | 'done'>('docking');
+  const [conceptBulletIdx, setConceptBulletIdx] = useState<number>(0);
   const [p3Stage, setP3Stage] = useState<'divider' | 'problem' | 'steps' | 'done'>('divider');
   const [revealedSteps, setRevealedSteps] = useState<number>(0);
   const [rubbedWriting, setRubbedWriting] = useState<WhiteboardZoneId | null>(null);
 
-  // Pen overlay state
+  // Live marker overlay
   const [penActive, setPenActive] = useState(false);
-  const [penTone, setPenTone] = useState<'tomato' | 'teal'>('tomato');
+  const [penTone, setPenTone] = useState<MarkerTone>('navy');
   const [penPoint, setPenPoint] = useState<PenPoint | null>(null);
 
   const lastProcessedVersionRef = useRef<number>(0);
@@ -312,7 +258,7 @@ export function ChoreographedWhiteboard({
     return !z || z.kind === 'formula_anchor' || z.kind === 'doubt_solution';
   }, [zones.top_left_anchor.content]);
 
-  // ── Barge-in handling: settle active writing cleanly (never freeze half-word!) ──
+  // ── Barge-in: finish/settle current writing cleanly without freezing half-word ──
   const prevBargeRef = useRef(bargeInNonce);
   useEffect(() => {
     if (bargeInNonce === prevBargeRef.current) return;
@@ -323,6 +269,7 @@ export function ChoreographedWhiteboard({
     setP1Stage('done');
     setP2Stage('done');
     setP3Stage('done');
+    setConceptBulletIdx(99);
     setRevealedSteps(99);
     setZones((prev) => {
       const next = { ...prev };
@@ -340,11 +287,10 @@ export function ChoreographedWhiteboard({
     });
   }, [bargeInNonce, clearTimers]);
 
-  // ── Launch a full 4-phase choreographed lesson from a StemCard ────────────
+  // ── Start choreographed open-board lesson ─────────────────────────────────
   const runLessonChoreography = useCallback(
     (incomingCard: StemCard) => {
       clearTimers();
-      setInterrupted(false);
       setPendingTopic(null);
       setRubbedWriting(null);
       activeLessonTitleRef.current = incomingCard.title;
@@ -390,19 +336,20 @@ export function ChoreographedWhiteboard({
         setP1Stage('done');
         setP2Stage('done');
         setP3Stage('done');
+        setConceptBulletIdx(99);
         setRevealedSteps(mapped.steps?.steps?.length ?? 0);
         setPhase(mapped.problem || mapped.steps ? 'phase3_example' : 'phase2_docked');
         setPenActive(false);
         return;
       }
 
-      // Non-formula cards (code_highlight / mini_plot) dock straight into Left/Right classroom split
       if (incomingCard.card_type !== 'formula_card') {
         setPhase('phase2_docked');
-        setPenTone('tomato');
+        setPenTone('blue');
         setPenActive(true);
         setP1Stage('done');
         setP2Stage('concept');
+        setConceptBulletIdx(0);
         setP3Stage(mapped.problem || mapped.steps ? 'divider' : 'done');
         setRevealedSteps(0);
         setZones({
@@ -418,61 +365,41 @@ export function ChoreographedWhiteboard({
           right_problem: { id: 'right_problem', status: 'empty', locked: false, content: mapped.problem, updatedAt: Date.now(), wipeKey: 0 },
           right_steps: { id: 'right_steps', status: 'empty', locked: false, content: mapped.steps, updatedAt: Date.now(), wipeKey: 0 },
         });
+        if (!mapped.concept) {
+          setP2Stage('done');
+          if (mapped.problem || mapped.steps) {
+            setPhase('phase3_example');
+            setP3Stage('divider');
+          } else {
+            setPhase('phase4_interactive');
+            setPenActive(false);
+          }
+        }
         return;
       }
 
-      // Formula Card: Full 4-Phase Choreography
-      // Phase 1: Center Spotlight (Formula + Definition)
+      // Phase 1: Center Spotlight (Navy Marker on Formula, Blue Marker on Definition)
       setPhase('phase1_center');
-      setPenTone('tomato');
+      setPenTone('navy');
       setPenActive(true);
       setP1Stage('formula');
       setP2Stage('docking');
+      setConceptBulletIdx(0);
       setP3Stage('divider');
       setRevealedSteps(0);
       setZones({
-        top_left_anchor: {
-          id: 'top_left_anchor',
-          status: 'writing',
-          locked: false,
-          content: mapped.anchor,
-          updatedAt: Date.now(),
-          wipeKey: 0,
-        },
-        bottom_left_concept: {
-          id: 'bottom_left_concept',
-          status: 'empty',
-          locked: false,
-          content: mapped.concept,
-          updatedAt: Date.now(),
-          wipeKey: 0,
-        },
-        right_problem: {
-          id: 'right_problem',
-          status: 'empty',
-          locked: false,
-          content: mapped.problem,
-          updatedAt: Date.now(),
-          wipeKey: 0,
-        },
-        right_steps: {
-          id: 'right_steps',
-          status: 'empty',
-          locked: false,
-          content: mapped.steps,
-          updatedAt: Date.now(),
-          wipeKey: 0,
-        },
+        top_left_anchor: { id: 'top_left_anchor', status: 'writing', locked: false, content: mapped.anchor, updatedAt: Date.now(), wipeKey: 0 },
+        bottom_left_concept: { id: 'bottom_left_concept', status: 'empty', locked: false, content: mapped.concept, updatedAt: Date.now(), wipeKey: 0 },
+        right_problem: { id: 'right_problem', status: 'empty', locked: false, content: mapped.problem, updatedAt: Date.now(), wipeKey: 0 },
+        right_steps: { id: 'right_steps', status: 'empty', locked: false, content: mapped.steps, updatedAt: Date.now(), wipeKey: 0 },
       });
     },
     [clearTimers],
   );
 
-  // ── Solve an incoming doubt directly inside a `rubbed_ready` zone ─────────
   const writeDoubtInRubbedZone = useCallback(
     (zoneId: WhiteboardZoneId, incomingCard: StemCard) => {
       clearTimers();
-      setInterrupted(false);
       setPendingTopic(null);
       const block = cardToDoubtBlock(incomingCard);
       const spd = penSpeedRef.current;
@@ -493,7 +420,7 @@ export function ChoreographedWhiteboard({
         setRubbedWriting(null);
         setPenActive(false);
       } else {
-        setPenTone('teal');
+        setPenTone('blue');
         setPenActive(true);
         setRubbedWriting(zoneId);
       }
@@ -501,7 +428,7 @@ export function ChoreographedWhiteboard({
     [clearTimers],
   );
 
-  // ── Route incoming `card` + `cardVersion` from Demo/Live RTVI ─────────────
+  // ── Route incoming `ui_morph` ─────────────────────────────────────────────
   useEffect(() => {
     if (!card) {
       if (cardVersion === 0) {
@@ -509,6 +436,7 @@ export function ChoreographedWhiteboard({
         setZones(makeEmptyZones());
         setPhase('idle');
         setPendingTopic(null);
+        pendingAutoDrawRef.current = null;
         setPenActive(false);
         lastProcessedVersionRef.current = 0;
         activeLessonTitleRef.current = '';
@@ -522,16 +450,13 @@ export function ChoreographedWhiteboard({
     const action = lastUiMorph?.action;
     const targetZone = lastUiMorph?.targetZone;
     const currentZones = zonesRef.current;
-    const rubbedId = (Object.values(currentZones).find((z) => z.status === 'rubbed_ready')?.id ?? null);
+    const rubbedId = Object.values(currentZones).find((z) => z.status === 'rubbed_ready')?.id ?? null;
 
-    // Explicit duster wipe directive from backend/simulator
     if (action === 'duster_wipe') {
       setFullWiping(true);
       return;
     }
 
-    // Priority 1: If any zone is `rubbed_ready` (or directive targets `rubbed_slot`),
-    // route the explanation straight into that cleared box while preserving all other zones!
     if (
       action === 'solve_in_rubbed' ||
       targetZone === 'rubbed_slot' ||
@@ -542,22 +467,19 @@ export function ChoreographedWhiteboard({
       return;
     }
 
-    // Priority 2: Board already has content on screen (or is currently wiping).
     if (fullWipingRef.current && card.card_type !== 'recovery_prompt') {
       pendingAutoDrawRef.current = card;
       return;
     }
+
     const currentlyWritten = Object.values(currentZones).some(
       (z) => z.status === 'written' || z.status === 'writing',
     );
     if (currentlyWritten && card.card_type !== 'recovery_prompt') {
       if (autoWipeLock && action !== 'choreograph_lesson') {
-        // Explicit Protect Lock is ON: ask user before wiping previous board.
         setPendingTopic({ card, cardVersion, targetZone, action });
         return;
       }
-      // Default classroom behavior: wipe the previous board fully with the duster,
-      // then immediately draw the newly asked question's content cleanly!
       clearTimers();
       setPenActive(false);
       pendingAutoDrawRef.current = card;
@@ -565,7 +487,6 @@ export function ChoreographedWhiteboard({
       return;
     }
 
-    // Empty board -> run full choreographed lesson directly
     runLessonChoreography(card);
   }, [
     card,
@@ -577,87 +498,90 @@ export function ChoreographedWhiteboard({
     writeDoubtInRubbedZone,
   ]);
 
-  // ── Phase progression callbacks driven by PenText / PenSweepReveal ────────
+  // ── Phase progression callbacks ───────────────────────────────────────────
+  const advanceToPhase2 = useCallback(() => {
+    setZones((prev) => ({
+      ...prev,
+      top_left_anchor: { ...prev.top_left_anchor, status: 'written', locked: true },
+    }));
+    setPhase('phase2_docked');
+    setP2Stage('docking');
+    later(penSpeedRef.current === 'fast' ? 180 : 340, () => {
+      const hasConcept = Boolean(zonesRef.current.bottom_left_concept.content);
+      if (hasConcept) {
+        setPenTone('blue');
+        setZones((prev) => ({
+          ...prev,
+          bottom_left_concept: { ...prev.bottom_left_concept, status: 'writing' },
+        }));
+        setConceptBulletIdx(0);
+        setP2Stage('concept');
+      } else {
+        setP2Stage('done');
+        setPenTone('red');
+        setPhase('phase3_example');
+        setP3Stage('divider');
+      }
+    });
+  }, [later]);
+
   const handlePhase1FormulaDone = useCallback(() => {
     if (phase !== 'phase1_center' || p1Stage !== 'formula') return;
     const def = zonesRef.current.top_left_anchor.content?.definition;
     if (def) {
+      setPenTone('blue');
       setP1Stage('def');
     } else {
       setP1Stage('done');
-      later(penSpeedRef.current === 'fast' ? 160 : 320, () => {
-        setZones((prev) => ({
-          ...prev,
-          top_left_anchor: { ...prev.top_left_anchor, status: 'written', locked: true },
-          bottom_left_concept: {
-            ...prev.bottom_left_concept,
-            status: prev.bottom_left_concept.content ? 'writing' : 'empty',
-          },
-        }));
-        setPhase('phase2_docked');
-        setP2Stage('docking');
-        later(340, () => setP2Stage('concept'));
-      });
+      later(penSpeedRef.current === 'fast' ? 140 : 280, advanceToPhase2);
     }
-  }, [phase, p1Stage, later]);
+  }, [phase, p1Stage, later, advanceToPhase2]);
 
   const handlePhase1DefDone = useCallback(() => {
     if (phase !== 'phase1_center' || p1Stage !== 'def') return;
     setP1Stage('done');
-    later(penSpeedRef.current === 'fast' ? 180 : 380, () => {
-      setZones((prev) => ({
-        ...prev,
-        top_left_anchor: { ...prev.top_left_anchor, status: 'written', locked: true },
-      }));
-      setPhase('phase2_docked');
-      setP2Stage('docking');
-      later(360, () => {
-        const hasConcept = Boolean(zonesRef.current.bottom_left_concept.content);
-        if (hasConcept) {
-          setZones((prev) => ({
-            ...prev,
-            bottom_left_concept: { ...prev.bottom_left_concept, status: 'writing' },
-          }));
-          setP2Stage('concept');
-        } else {
-          setP2Stage('done');
+    later(penSpeedRef.current === 'fast' ? 160 : 320, advanceToPhase2);
+  }, [phase, p1Stage, later, advanceToPhase2]);
+
+  const handleConceptBulletDone = useCallback(
+    (idx: number) => {
+      if (phase !== 'phase2_docked' || p2Stage !== 'concept') return;
+      const bulletsLen = zonesRef.current.bottom_left_concept.content?.bullets?.length ?? 0;
+      if (idx + 1 < bulletsLen) {
+        later(penSpeedRef.current === 'fast' ? 40 : 90, () => setConceptBulletIdx(idx + 1));
+      } else {
+        setConceptBulletIdx(bulletsLen);
+        setP2Stage('done');
+        setZones((prev) => ({
+          ...prev,
+          top_left_anchor: { ...prev.top_left_anchor, status: 'written', locked: true },
+          bottom_left_concept: { ...prev.bottom_left_concept, status: 'written', locked: true },
+        }));
+        const hasRight = Boolean(zonesRef.current.right_problem.content || zonesRef.current.right_steps.content);
+        if (!hasRight) {
+          setPhase('phase4_interactive');
+          setPenActive(false);
+          return;
+        }
+        later(penSpeedRef.current === 'fast' ? 90 : 180, () => {
+          setPenTone('red');
           setPhase('phase3_example');
           setP3Stage('divider');
-        }
-      });
-    });
-  }, [phase, p1Stage, later]);
+        });
+      }
+    },
+    [phase, p2Stage, later],
+  );
 
-  const handlePhase2ConceptDone = useCallback(() => {
-    if (phase !== 'phase2_docked' || p2Stage !== 'concept') return;
-    setP2Stage('done');
-    setZones((prev) => ({
-      ...prev,
-      top_left_anchor: { ...prev.top_left_anchor, status: 'written', locked: true },
-      bottom_left_concept: { ...prev.bottom_left_concept, status: 'written', locked: true },
-    }));
-
-    const hasRight = Boolean(zonesRef.current.right_problem.content || zonesRef.current.right_steps.content);
-    if (!hasRight) {
-      setPhase('phase4_interactive');
-      setPenActive(false);
-      return;
-    }
-
-    later(penSpeedRef.current === 'fast' ? 120 : 240, () => {
-      setPhase('phase3_example');
-      setP3Stage('divider');
-    });
-  }, [phase, p2Stage, later]);
-
-  // Phase 3 SVG vertical divider stroke animation: pen traces down the divider track
+  // Phase 3 vertical divider SVG draw: Red marker sweeps straight down from top to bottom
   useEffect(() => {
     if (phase !== 'phase3_example' || p3Stage !== 'divider') return;
     if (penSpeedRef.current === 'instant') {
       setP3Stage('problem');
       return;
     }
-    const dur = penSpeedRef.current === 'fast' ? 240 : 440;
+    setPenTone('red');
+    const dur = penSpeedRef.current === 'fast' ? 220 : 380;
     const t0 = performance.now();
     let raf = 0;
     const tick = (now: number) => {
@@ -668,13 +592,14 @@ export function ChoreographedWhiteboard({
         const tr = track.getBoundingClientRect();
         const br = board.getBoundingClientRect();
         setPenPoint({
-          x: tr.left - br.left + tr.width * 0.5 + Math.sin(p * Math.PI * 3) * 1.5,
+          x: tr.left - br.left + tr.width * 0.5 + Math.sin(p * Math.PI * 3) * 1.6,
           y: tr.top - br.top + tr.height * p,
         });
       }
       if (p < 1) {
         raf = requestAnimationFrame(tick);
       } else {
+        setPenTone('navy');
         const hasProb = Boolean(zonesRef.current.right_problem.content);
         if (hasProb) {
           setZones((prev) => ({
@@ -707,6 +632,7 @@ export function ChoreographedWhiteboard({
       },
     }));
     if (zonesRef.current.right_steps.content) {
+      setPenTone('navy');
       setP3Stage('steps');
       setRevealedSteps(0);
     } else {
@@ -720,9 +646,10 @@ export function ChoreographedWhiteboard({
     (stepIdx: number) => {
       const stepsLen = zonesRef.current.right_steps.content?.steps?.length ?? 0;
       if (stepIdx + 1 < stepsLen) {
-        later(penSpeedRef.current === 'fast' ? 60 : 120, () => setRevealedSteps(stepIdx + 1));
+        later(penSpeedRef.current === 'fast' ? 40 : 90, () => setRevealedSteps(stepIdx + 1));
       } else {
-        later(penSpeedRef.current === 'fast' ? 80 : 180, () => {
+        setPenTone('green');
+        later(penSpeedRef.current === 'fast' ? 90 : 220, () => {
           setRevealedSteps(stepsLen);
           setP3Stage('done');
           setPhase('phase4_interactive');
@@ -741,10 +668,7 @@ export function ChoreographedWhiteboard({
   const triggerZoneRub = useCallback((zoneId: WhiteboardZoneId) => {
     setZones((prev) => {
       if (prev[zoneId].status === 'empty' || prev[zoneId].status === 'rubbed_ready') return prev;
-      return {
-        ...prev,
-        [zoneId]: { ...prev[zoneId], status: 'erasing' },
-      };
+      return { ...prev, [zoneId]: { ...prev[zoneId], status: 'erasing' } };
     });
   }, []);
 
@@ -789,7 +713,6 @@ export function ChoreographedWhiteboard({
     }
   }, [pendingTopic, runLessonChoreography]);
 
-  // Listen to explicit Simulator / programmatic board commands
   const lastCmdNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!boardCommand || boardCommand.nonce === lastCmdNonceRef.current) return;
@@ -802,7 +725,6 @@ export function ChoreographedWhiteboard({
     }
   }, [boardCommand, triggerZoneRub, triggerFullWipe]);
 
-  // Show landing recovery prompt directly if card is recovery_prompt
   if (card?.card_type === 'recovery_prompt') {
     return (
       <div ref={boardRef} className="relative flex h-full min-h-0 flex-col">
@@ -811,15 +733,12 @@ export function ChoreographedWhiteboard({
     );
   }
 
-  // Show empty state cleanly if idle and no zone has content
   const isBoardEmpty = phase === 'idle' && !hasWrittenContent && !fullWiping;
-
   const anchorContent = zones.top_left_anchor.content;
   const conceptContent = zones.bottom_left_concept.content;
   const problemContent = zones.right_problem.content;
   const stepsContent = zones.right_steps.content;
 
-  // Classroom action chips
   const rawFollowUps = card?.follow_ups ?? [];
   const chipSet = new Set<string>(rawFollowUps);
   if (card) {
@@ -831,31 +750,31 @@ export function ChoreographedWhiteboard({
 
   return (
     <div ref={boardRef} className="relative flex h-full min-h-0 flex-col">
-      {/* Live Animated Pen Nib Overlay */}
+      {/* Live Animated Colored Marker Overlay */}
       <WhiteboardPenOverlay active={penActive && !anyErasing} point={penPoint} tone={penTone} />
 
       {/* Full-board Duster Wipe Overlay */}
       <WhiteboardDusterSweep active={fullWiping} variant="full" onComplete={completeFullWipe} />
 
-      {/* Top Board Toolbar (hidden when empty unless user hovers or content exists) */}
-      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+      {/* Minimal Top Whiteboard Header */}
+      <div className="mb-1.5 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ink/[0.08] pb-1.5">
         <div className="flex min-w-0 items-center gap-2">
           {!isBoardEmpty && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/[0.04] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted dark:bg-white/[0.06]">
-              <GraduationCap size={12} className="text-tomato" />
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-red)]">
+              <GraduationCap size={12} />
               <span className="truncate">
                 {phase === 'phase1_center'
-                  ? 'Phase 1 · Spotlight'
+                  ? 'Topic Spotlight'
                   : phase === 'phase2_docked'
-                    ? 'Phase 2 · Concept Breakdown'
+                    ? 'Concept Notes'
                     : phase === 'phase3_example'
-                      ? 'Phase 3 · Worked Example'
-                      : 'Phase 4 · Interactive Board'}
+                      ? 'Worked Example'
+                      : 'Classroom Board'}
               </span>
             </span>
           )}
           {guardrail?.decision === 'IN_CONTEXT' && guardrail.source && (
-            <span className="hidden items-center gap-1 rounded-full bg-dusk/10 px-2 py-0.5 font-mono text-[10px] text-dusk dark:text-dusk-300 md:inline-flex">
+            <span className="hidden items-center gap-1 font-mono text-[10px] text-[var(--ink-blue)] md:inline-flex">
               <BookOpenCheck size={10} /> {guardrail.source}
             </span>
           )}
@@ -873,14 +792,14 @@ export function ChoreographedWhiteboard({
         />
       </div>
 
-      {/* Pending Topic Prompt when Auto-Wipe Lock protects the current notes */}
+      {/* Pending Topic Prompt when user explicitly clicked Lock */}
       <AnimatePresence>
         {pendingTopic && (
           <motion.div
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            className="mb-2 flex shrink-0 items-center justify-between gap-3 rounded-xl border border-tomato/35 bg-tomato/10 px-3 py-1.5 text-[12px]"
+            className="mb-1.5 flex shrink-0 items-center justify-between gap-3 border-b border-tomato/30 bg-tomato/[0.07] px-3 py-1 text-[12px]"
           >
             <div className="flex min-w-0 items-center gap-2">
               <Sparkles size={13} className="shrink-0 text-tomato" />
@@ -909,44 +828,45 @@ export function ChoreographedWhiteboard({
         )}
       </AnimatePresence>
 
-      {/* Main Whiteboard Stage */}
+      {/* Main Open Dry-Erase Whiteboard Surface (NO inner cards!) */}
       {isBoardEmpty ? (
         <div className="min-h-0 flex-1">{emptyState}</div>
       ) : phase === 'phase1_center' && anchorContent ? (
-        /* ── PHASE 1: CENTER SPOTLIGHT ─────────────────────────────────────── */
-        <div className="flex min-h-0 flex-1 items-center justify-center p-2">
+        /* ── PHASE 1: CENTER SPOTLIGHT DIRECTLY ON OPEN BOARD ──────────────── */
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-4">
           <motion.div
             layoutId="formula-anchor"
             transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-            className="w-full max-w-2xl rounded-2xl border bg-canvas/80 p-6 text-center shadow-card"
+            className="w-full max-w-2xl text-center"
           >
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-tomato/10 px-3 py-0.5 font-mono text-[11px] font-medium tracking-[0.06em] text-tomato-600 dark:text-tomato-400">
+            <div className="mb-1 inline-block font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-red)]">
               <PenText text={anchorContent.title} active={false} done speed="instant" />
+              <MarkerUnderline tone="red" className="mx-auto max-w-[180px]" />
             </div>
+
             {anchorContent.latex && (
               <PenSweepReveal
                 active={p1Stage === 'formula'}
                 done={p1Stage !== 'formula'}
                 speed={penSpeed}
-                interrupted={interrupted}
                 boardRef={boardRef}
                 onCaretMove={setPenPoint}
                 onDone={handlePhase1FormulaDone}
-                className="my-4"
+                className="my-5"
               >
-                <div className="overflow-x-auto text-[clamp(2rem,3.8vw,3.3rem)]">
+                <div className="overflow-x-auto text-[clamp(2.2rem,4vw,3.4rem)] text-[var(--ink-navy)]">
                   <Katex latex={anchorContent.latex} />
                 </div>
               </PenSweepReveal>
             )}
+
             {anchorContent.definition && (p1Stage === 'def' || p1Stage === 'done') && (
-              <p className="indic mx-auto mt-3 max-w-xl text-[15px] leading-relaxed text-ink/85">
+              <p className="font-marker mx-auto mt-3 max-w-xl text-[18px] leading-relaxed text-[var(--ink-blue)]">
                 <PenText
                   text={anchorContent.definition}
                   active={p1Stage === 'def'}
                   done={p1Stage === 'done'}
                   speed={penSpeed}
-                  interrupted={interrupted}
                   boardRef={boardRef}
                   onCaretMove={setPenPoint}
                   onDone={handlePhase1DefDone}
@@ -956,20 +876,19 @@ export function ChoreographedWhiteboard({
           </motion.div>
         </div>
       ) : (
-        /* ── PHASE 2, 3, 4: 42% LEFT / DIVIDER / 58% RIGHT SPATIAL BOARD ─── */
-        <div className="relative grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[42fr_auto_58fr]">
-          {/* LEFT COLUMN (~42%): Top-Left Formula Anchor + Bottom-Left Concept */}
-          <div className="flex min-h-0 flex-col gap-2.5">
+        /* ── PHASE 2, 3, 4: FULL OPEN BOARD (42% LEFT | HAND-DRAWN LINE | 58% RIGHT) ── */
+        <div className="relative grid min-h-0 flex-1 grid-cols-1 gap-x-4 gap-y-3 px-2 py-1 lg:grid-cols-[42fr_auto_58fr]">
+          {/* LEFT REGION (~42%): Top-Left Anchor Formula + Below Concept Explanation */}
+          <div className="flex min-h-0 flex-col gap-3">
             {/* ZONE 1: top_left_anchor */}
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 px-1 py-0.5">
               {zones.top_left_anchor.status === 'rubbed_ready' ? (
                 <RubbedReadyPlaceholder zoneLabel={ZONE_LABELS.top_left_anchor} onAskDoubt={onFollowUp} />
               ) : zones.top_left_anchor.content?.kind === 'doubt_solution' ? (
-                <DoubtSolutionCard
+                <DoubtSolutionInk
                   block={zones.top_left_anchor.content}
                   writing={rubbedWriting === 'top_left_anchor'}
                   speed={penSpeed}
-                  interrupted={interrupted}
                   boardRef={boardRef}
                   onCaretMove={setPenPoint}
                   onDone={() => {
@@ -982,34 +901,37 @@ export function ChoreographedWhiteboard({
                   }}
                 />
               ) : !isFormulaLayout && zones.top_left_anchor.content?.codeCard ? (
-                <div className="h-[235px] overflow-hidden rounded-2xl border bg-canvas/70 p-3">
+                <div className="h-[220px] overflow-hidden">
                   <CodeHighlightView card={zones.top_left_anchor.content.codeCard} size="sm" />
                 </div>
               ) : !isFormulaLayout && zones.top_left_anchor.content?.plotCard ? (
-                <div className="h-[235px] overflow-hidden rounded-2xl border bg-canvas/70 p-3">
+                <div className="h-[220px] overflow-hidden">
                   <MiniPlotView card={zones.top_left_anchor.content.plotCard} size="sm" />
                 </div>
               ) : anchorContent ? (
                 <motion.div
                   layoutId="formula-anchor"
                   transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-                  className="relative rounded-2xl border bg-canvas/80 p-3.5 shadow-sm"
+                  className="relative"
                 >
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-[10px] uppercase tracking-[0.14em] text-tomato-600 dark:text-tomato-400">
-                      {anchorContent.title}
-                    </span>
-                    {activeRubbedZoneId && zones.top_left_anchor.status === 'written' && (
-                      <PreservedBadge />
-                    )}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-block">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-red)]">
+                        {anchorContent.title}
+                      </span>
+                      <MarkerUnderline tone="red" animate={false} />
+                    </div>
+                    {activeRubbedZoneId && zones.top_left_anchor.status === 'written' && <PreservedBadge />}
                   </div>
                   {anchorContent.latex && (
-                    <div className="my-1.5 overflow-x-auto text-[clamp(1.35rem,2.1vw,1.9rem)]">
+                    <div className="my-2 overflow-x-auto text-[clamp(1.45rem,2.3vw,2.1rem)] text-[var(--ink-navy)]">
                       <Katex latex={anchorContent.latex} />
                     </div>
                   )}
                   {anchorContent.definition && (
-                    <p className="indic text-[12.5px] leading-snug text-ink/80">{anchorContent.definition}</p>
+                    <p className="font-marker text-[15px] leading-snug text-[var(--ink-navy)]/85">
+                      {anchorContent.definition}
+                    </p>
                   )}
                 </motion.div>
               ) : null}
@@ -1028,16 +950,22 @@ export function ChoreographedWhiteboard({
               )}
             </div>
 
+            {/* Subtle hand-drawn horizontal marker separator on Left */}
+            {anchorContent && conceptContent && zones.bottom_left_concept.status !== 'empty' && (
+              <svg viewBox="0 0 300 6" preserveAspectRatio="none" className="h-1.5 w-full shrink-0 opacity-25" aria-hidden>
+                <path d="M2 3 Q90 1, 180 4 T298 3" fill="none" stroke="var(--ink-blue)" strokeWidth="1.5" strokeDasharray="6 4" />
+              </svg>
+            )}
+
             {/* ZONE 2: bottom_left_concept */}
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1 px-1 py-0.5">
               {zones.bottom_left_concept.status === 'rubbed_ready' ? (
                 <RubbedReadyPlaceholder zoneLabel={ZONE_LABELS.bottom_left_concept} onAskDoubt={onFollowUp} />
               ) : zones.bottom_left_concept.content?.kind === 'doubt_solution' ? (
-                <DoubtSolutionCard
+                <DoubtSolutionInk
                   block={zones.bottom_left_concept.content}
                   writing={rubbedWriting === 'bottom_left_concept'}
                   speed={penSpeed}
-                  interrupted={interrupted}
                   boardRef={boardRef}
                   onCaretMove={setPenPoint}
                   onDone={() => {
@@ -1050,42 +978,44 @@ export function ChoreographedWhiteboard({
                   }}
                 />
               ) : conceptContent && zones.bottom_left_concept.status !== 'empty' ? (
-                <div className="flex h-full min-h-0 flex-col overflow-y-auto rounded-2xl border border-dusk/20 bg-dusk/[0.04] p-3.5">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-dusk dark:text-dusk-300">
-                      {conceptContent.title}
-                    </span>
-                    {activeRubbedZoneId && zones.bottom_left_concept.status === 'written' && (
-                      <PreservedBadge />
-                    )}
+                <div className="flex h-full min-h-0 flex-col overflow-y-auto pr-1">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="inline-block">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-blue)]">
+                        {conceptContent.title}
+                      </span>
+                      <MarkerUnderline tone="blue" />
+                    </div>
+                    {activeRubbedZoneId && zones.bottom_left_concept.status === 'written' && <PreservedBadge />}
                   </div>
 
                   {conceptContent.misconception && (
-                    <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-2.5 py-1.5 text-[11.5px]">
-                      <div className="flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.12em] text-rose">
-                        <AlertTriangle size={10} /> Watch out
+                    <div className="mb-2 border-l-2 border-[var(--ink-red)] pl-2.5 text-[13px]">
+                      <div className="flex items-center gap-1 font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-red)]">
+                        <AlertTriangle size={10} /> Common Trap
                       </div>
-                      <p className="indic mt-0.5 text-ink/85">{conceptContent.misconception.correction}</p>
+                      <p className="font-marker text-[var(--ink-red)]/90">{conceptContent.misconception.correction}</p>
                     </div>
                   )}
 
-                  <ul className="space-y-2 text-[13px] leading-relaxed text-ink/85">
+                  <ul className="space-y-2 text-[15.5px] leading-snug text-[var(--ink-blue)]">
                     {(conceptContent.bullets ?? []).map((b, i) => {
-                      const isLast = i === (conceptContent.bullets?.length ?? 0) - 1;
-                      const isWriting = zones.bottom_left_concept.status === 'writing' && p2Stage === 'concept';
+                      const isWritingConcept = zones.bottom_left_concept.status === 'writing' && p2Stage === 'concept';
+                      const isDoneBullet = zones.bottom_left_concept.status === 'written' || i < conceptBulletIdx;
+                      const isActiveBullet = isWritingConcept && i === conceptBulletIdx;
+                      if (!isDoneBullet && !isActiveBullet) return null;
                       return (
                         <li key={i} className="flex items-start gap-2">
-                          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-tomato" />
-                          <span className="indic min-w-0 flex-1">
+                          <span className="mt-1 font-marker font-bold text-[var(--ink-red)]">→</span>
+                          <span className="font-marker min-w-0 flex-1">
                             <PenText
                               text={b}
-                              active={isWriting}
-                              done={zones.bottom_left_concept.status === 'written' || !isWriting}
+                              active={isActiveBullet}
+                              done={isDoneBullet}
                               speed={penSpeed}
-                              interrupted={interrupted}
                               boardRef={boardRef}
-                              onCaretMove={isLast ? setPenPoint : undefined}
-                              onDone={isLast ? handlePhase2ConceptDone : undefined}
+                              onCaretMove={isActiveBullet ? setPenPoint : undefined}
+                              onDone={isActiveBullet ? () => handleConceptBulletDone(i) : undefined}
                             />
                           </span>
                         </li>
@@ -1093,9 +1023,7 @@ export function ChoreographedWhiteboard({
                     })}
                   </ul>
                 </div>
-              ) : (
-                <div className="h-full rounded-2xl border border-dashed border-ink/10 bg-canvas/30" />
-              )}
+              ) : null}
 
               <WhiteboardDusterSweep
                 active={zones.bottom_left_concept.status === 'erasing'}
@@ -1112,42 +1040,41 @@ export function ChoreographedWhiteboard({
             </div>
           </div>
 
-          {/* HAND-DRAWN SVG VERTICAL DIVIDER LINE */}
+          {/* HAND-DRAWN SVG VERTICAL MARKER DIVIDER LINE */}
           <div ref={dividerTrackRef} className="relative hidden w-3 items-stretch justify-center lg:flex" aria-hidden>
             {(phase === 'phase3_example' || phase === 'phase4_interactive') && (
               <motion.div
                 className="h-full w-3"
                 initial={{ clipPath: penSpeed === 'instant' ? 'inset(0 0 0% 0)' : 'inset(0 0 100% 0)' }}
                 animate={{ clipPath: 'inset(0 0 0% 0)' }}
-                transition={{ duration: penSpeed === 'fast' ? 0.24 : penSpeed === 'instant' ? 0 : 0.44, ease: 'easeInOut' }}
+                transition={{ duration: penSpeed === 'fast' ? 0.22 : penSpeed === 'instant' ? 0 : 0.38, ease: 'easeInOut' }}
               >
                 <svg className="h-full w-3 overflow-visible" viewBox="0 0 12 100" preserveAspectRatio="none">
                   <path
-                    d="M6 2 Q4.8 30 6.2 55 T5.8 98"
+                    d="M6 1 Q4.6 28 6.4 55 T5.8 99"
                     fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
+                    stroke="var(--ink-red)"
+                    strokeWidth="2"
                     strokeLinecap="round"
-                    strokeDasharray="4 3"
-                    className="text-ink/25"
+                    strokeDasharray="6 4"
+                    opacity="0.38"
                   />
                 </svg>
               </motion.div>
             )}
           </div>
 
-          {/* RIGHT COLUMN (~58%): Example Problem + Step-by-Step Solution */}
-          <div className="flex min-h-0 flex-col gap-2.5">
+          {/* RIGHT REGION (~58%): Solved Example Problem + Steps + Green Marker Answer */}
+          <div className="flex min-h-0 flex-col gap-3">
             {/* ZONE 3: right_problem */}
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 px-1 py-0.5">
               {zones.right_problem.status === 'rubbed_ready' ? (
                 <RubbedReadyPlaceholder zoneLabel={ZONE_LABELS.right_problem} onAskDoubt={onFollowUp} />
               ) : zones.right_problem.content?.kind === 'doubt_solution' ? (
-                <DoubtSolutionCard
+                <DoubtSolutionInk
                   block={zones.right_problem.content}
                   writing={rubbedWriting === 'right_problem'}
                   speed={penSpeed}
-                  interrupted={interrupted}
                   boardRef={boardRef}
                   onCaretMove={setPenPoint}
                   onDone={() => {
@@ -1160,27 +1087,29 @@ export function ChoreographedWhiteboard({
                   }}
                 />
               ) : problemContent && zones.right_problem.status !== 'empty' ? (
-                <div className="rounded-2xl border bg-canvas/75 p-3 shadow-sm">
+                <div>
                   <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-tomato-600 dark:text-tomato-400">
-                      <BookOpenCheck size={11} /> {problemContent.title}
-                    </span>
+                    <div className="inline-block">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-red)]">
+                        {problemContent.title}
+                      </span>
+                      <MarkerUnderline tone="red" />
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {activeRubbedZoneId && zones.right_problem.status === 'written' && <PreservedBadge />}
                       {problemContent.difficulty && (
-                        <span className="rounded-full bg-tomato/10 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-tomato-600 dark:text-tomato-400">
-                          {problemContent.difficulty}
+                        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ink-amber)]">
+                          [{problemContent.difficulty}]
                         </span>
                       )}
                     </div>
                   </div>
-                  <p className="indic text-[13.5px] font-medium leading-snug text-ink">
+                  <p className="font-marker text-[16.5px] font-normal leading-snug text-[var(--ink-navy)]">
                     <PenText
                       text={problemContent.problem || ''}
                       active={zones.right_problem.status === 'writing' && p3Stage === 'problem'}
                       done={zones.right_problem.status === 'written'}
                       speed={penSpeed}
-                      interrupted={interrupted}
                       boardRef={boardRef}
                       onCaretMove={setPenPoint}
                       onDone={handlePhase3ProblemDone}
@@ -1188,9 +1117,7 @@ export function ChoreographedWhiteboard({
                   </p>
                 </div>
               ) : phase === 'phase2_docked' ? (
-                <div className="rounded-2xl border border-dashed border-ink/10 bg-canvas/25 px-3 py-4 text-center font-mono text-[11px] text-muted/70">
-                  Solved example coming up next…
-                </div>
+                <p className="font-marker py-2 text-[14.5px] text-muted/65">Writing worked example next…</p>
               ) : null}
 
               <WhiteboardDusterSweep
@@ -1208,15 +1135,14 @@ export function ChoreographedWhiteboard({
             </div>
 
             {/* ZONE 4: right_steps */}
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1 px-1 py-0.5">
               {zones.right_steps.status === 'rubbed_ready' ? (
                 <RubbedReadyPlaceholder zoneLabel={ZONE_LABELS.right_steps} onAskDoubt={onFollowUp} />
               ) : zones.right_steps.content?.kind === 'doubt_solution' ? (
-                <DoubtSolutionCard
+                <DoubtSolutionInk
                   block={zones.right_steps.content}
                   writing={rubbedWriting === 'right_steps'}
                   speed={penSpeed}
-                  interrupted={interrupted}
                   boardRef={boardRef}
                   onCaretMove={setPenPoint}
                   onDone={() => {
@@ -1229,10 +1155,10 @@ export function ChoreographedWhiteboard({
                   }}
                 />
               ) : stepsContent && zones.right_steps.status !== 'empty' ? (
-                <div className="flex h-full min-h-0 flex-col justify-between gap-2 overflow-y-auto rounded-2xl border bg-canvas/65 p-3.5">
+                <div className="flex h-full min-h-0 flex-col justify-between gap-2 overflow-y-auto pr-1">
                   <div>
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-green)]">
                         {stepsContent.title}
                       </span>
                       {activeRubbedZoneId && zones.right_steps.status === 'written' && <PreservedBadge />}
@@ -1245,17 +1171,16 @@ export function ChoreographedWhiteboard({
                         const isActiveStep = isWritingSteps && idx === revealedSteps;
                         if (!isDoneStep && !isActiveStep) return null;
                         return (
-                          <li key={idx} className="flex items-start gap-2 text-[13px] leading-snug text-ink/90">
-                            <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink/[0.06] font-mono text-[10px] font-semibold text-ink/75 dark:bg-white/[0.08]">
-                              {idx + 1}
+                          <li key={idx} className="flex items-start gap-2 text-[15.5px] leading-snug text-[var(--ink-navy)]">
+                            <span className="font-marker shrink-0 font-bold text-[var(--ink-blue)]">
+                              {idx + 1}.
                             </span>
-                            <span className="indic min-w-0 flex-1">
+                            <span className="font-marker min-w-0 flex-1">
                               <PenText
                                 text={step}
                                 active={isActiveStep}
                                 done={isDoneStep}
                                 speed={penSpeed}
-                                interrupted={interrupted}
                                 boardRef={boardRef}
                                 onCaretMove={isActiveStep ? setPenPoint : undefined}
                                 onDone={isActiveStep ? () => handleStepDone(idx) : undefined}
@@ -1267,27 +1192,24 @@ export function ChoreographedWhiteboard({
                     </ol>
                   </div>
 
+                  {/* Hand-drawn green marker bracket around final answer (no UI card!) */}
                   {stepsContent.answer &&
                     (zones.right_steps.status === 'written' ||
                       revealedSteps >= (stepsContent.steps?.length ?? 0)) && (
                       <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="mt-1 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.09] px-3 py-2 text-[13px] font-medium text-ink"
+                        initial={{ opacity: 0, clipPath: 'inset(0 100% 0 0)' }}
+                        animate={{ opacity: 1, clipPath: 'inset(0 0% 0 0)' }}
+                        transition={{ duration: 0.42, ease: 'easeOut' }}
+                        className="relative mt-1 inline-flex items-center gap-2 border-l-4 border-[var(--ink-green)] pl-3 py-1"
                       >
-                        <CheckCircle2 size={15} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        <span className="indic min-w-0 flex-1">
-                          <span className="mr-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-emerald-700 dark:text-emerald-300">
-                            Answer:
-                          </span>
-                          <PenText text={stepsContent.answer} active={false} done speed="instant" />
+                        <Check size={16} strokeWidth={2.75} className="shrink-0 text-[var(--ink-green)]" />
+                        <span className="font-marker text-[16.5px] font-bold text-[var(--ink-green)]">
+                          Ans: <PenText text={stepsContent.answer} active={false} done speed="instant" />
                         </span>
                       </motion.div>
                     )}
                 </div>
-              ) : (
-                <div className="h-full rounded-2xl border border-dashed border-ink/10 bg-canvas/25" />
-              )}
+              ) : null}
 
               <WhiteboardDusterSweep
                 active={zones.right_steps.status === 'erasing'}
@@ -1306,11 +1228,11 @@ export function ChoreographedWhiteboard({
         </div>
       )}
 
-      {/* Bottom Ask-Next Classroom Chips */}
+      {/* Ask-Next Classroom Chips */}
       {!isBoardEmpty && onFollowUp && displayFollowUps.length > 0 && phase !== 'phase1_center' && (
-        <div className="mt-2 flex shrink-0 flex-wrap items-center gap-1.5 border-t pt-2">
+        <div className="mt-1.5 flex shrink-0 flex-wrap items-center gap-1.5 border-t border-ink/[0.08] pt-1.5">
           <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
-            {activeRubbedZoneId ? 'Solve in cleared box:' : 'Ask next:'}
+            {activeRubbedZoneId ? 'Solve in cleared space:' : 'Ask next:'}
           </span>
           {displayFollowUps.map((q) => {
             const on = selectedFollowUp === q;
@@ -1320,10 +1242,10 @@ export function ChoreographedWhiteboard({
                 type="button"
                 onClick={() => onFollowUp(q)}
                 className={cn(
-                  'indic rounded-full border px-2.5 py-1 text-[12px] transition',
+                  'indic rounded-full border px-2.5 py-0.5 text-[12px] transition',
                   on
                     ? 'border-tomato bg-tomato text-white'
-                    : 'bg-canvas/70 hover:border-tomato/50 hover:text-tomato-600 dark:hover:text-tomato-400',
+                    : 'bg-canvas/50 hover:border-tomato/50 hover:text-tomato-600 dark:hover:text-tomato-400',
                 )}
               >
                 {q}
@@ -1338,21 +1260,17 @@ export function ChoreographedWhiteboard({
 
 function PreservedBadge() {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-emerald-700 dark:text-emerald-400">
+    <span className="inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--ink-green)]">
       <ShieldCheck size={10} /> Preserved
     </span>
   );
 }
 
-/**
- * Targeted doubt resolution written directly inside a rubbed-ready zone
- * using teal pen animation.
- */
-function DoubtSolutionCard({
+/** Open-board doubt resolution written directly with the Blue/Teal marker inside a rubbed space. */
+function DoubtSolutionInk({
   block,
   writing,
   speed,
-  interrupted,
   boardRef,
   onCaretMove,
   onDone,
@@ -1360,7 +1278,6 @@ function DoubtSolutionCard({
   block: BoardBlock;
   writing: boolean;
   speed: PenSpeed;
-  interrupted: boolean;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onCaretMove: (pt: PenPoint) => void;
   onDone: () => void;
@@ -1384,21 +1301,21 @@ function DoubtSolutionCard({
   }, [block, writing, speed]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col justify-between gap-2 overflow-y-auto rounded-2xl border-2 border-dusk/35 bg-dusk/[0.05] p-3.5 shadow-sm">
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-dusk dark:text-dusk-300">
-            <Sparkles size={11} /> Doubt Solved Here · {block.title}
+    <div className="flex h-full min-h-0 flex-col justify-between gap-2 overflow-y-auto border-l-2 border-dashed border-[var(--ink-blue)]/45 pl-3">
+      <div className="space-y-1.5">
+        <div className="inline-block">
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-blue)]">
+            <Sparkles size={10} /> Doubt Solved Here · {block.title}
           </span>
+          <MarkerUnderline tone="blue" />
         </div>
 
-        <p className="indic text-[13px] font-medium leading-snug text-ink">
+        <p className="font-marker text-[15.5px] leading-snug text-[var(--ink-navy)]">
           <PenText
             text={headline}
             active={writing && stage === 'problem'}
             done={!writing || stage === 'steps'}
             speed={speed}
-            interrupted={interrupted}
             boardRef={boardRef}
             onCaretMove={onCaretMove}
             onDone={() => {
@@ -1409,23 +1326,20 @@ function DoubtSolutionCard({
         </p>
 
         {stage === 'steps' && steps.length > 0 && (
-          <ol className="space-y-1.5">
+          <ol className="space-y-1">
             {steps.map((s, idx) => {
               const isDone = !writing || idx < stepIdx;
               const isActive = writing && idx === stepIdx;
               if (!isDone && !isActive) return null;
               return (
-                <li key={idx} className="flex items-start gap-2 text-[12.5px] leading-snug text-ink/90">
-                  <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-dusk/15 font-mono text-[10px] font-semibold text-dusk dark:text-dusk-300">
-                    {idx + 1}
-                  </span>
-                  <span className="indic min-w-0 flex-1">
+                <li key={idx} className="flex items-start gap-2 text-[15px] leading-snug text-[var(--ink-blue)]">
+                  <span className="font-marker shrink-0 font-bold">{idx + 1}.</span>
+                  <span className="font-marker min-w-0 flex-1">
                     <PenText
                       text={s}
                       active={isActive}
                       done={isDone}
                       speed={speed}
-                      interrupted={interrupted}
                       boardRef={boardRef}
                       onCaretMove={isActive ? onCaretMove : undefined}
                       onDone={() => {
@@ -1443,13 +1357,13 @@ function DoubtSolutionCard({
 
       {block.answer && (!writing || stepIdx >= steps.length) && (
         <motion.div
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.09] px-3 py-1.5 text-[12.5px] font-medium text-ink"
+          initial={{ opacity: 0, clipPath: 'inset(0 100% 0 0)' }}
+          animate={{ opacity: 1, clipPath: 'inset(0 0% 0 0)' }}
+          className="inline-flex items-center gap-2 border-l-4 border-[var(--ink-green)] pl-3 py-0.5 text-[15.5px] font-bold text-[var(--ink-green)]"
         >
-          <CheckCircle2 size={14} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-          <span className="indic min-w-0 flex-1">
-            <PenText text={block.answer} active={false} done speed="instant" />
+          <Check size={15} strokeWidth={2.75} className="shrink-0" />
+          <span className="font-marker min-w-0 flex-1">
+            Ans: <PenText text={block.answer} active={false} done speed="instant" />
           </span>
         </motion.div>
       )}

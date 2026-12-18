@@ -6,15 +6,24 @@ import { Katex } from '../common/Katex';
 import { cn } from '../../lib/cn';
 
 const SPEED_CHAR_MS: Record<PenSpeed, number> = {
-  normal: 16,
+  normal: 14,
   fast: 7,
   instant: 0,
 };
 
 const SPEED_SWEEP_MS: Record<PenSpeed, number> = {
-  normal: 720,
-  fast: 340,
+  normal: 580,
+  fast: 280,
   instant: 0,
+};
+
+export type MarkerTone = 'red' | 'blue' | 'navy' | 'green';
+
+const MARKER_HEX: Record<MarkerTone, string> = {
+  red: '#C8321B',
+  blue: '#0F6C7A',
+  navy: '#1E334D',
+  green: '#147341',
 };
 
 export interface PenPoint {
@@ -23,17 +32,18 @@ export interface PenPoint {
 }
 
 /**
- * Sleek tilted Whiteboard Marker SVG positioned cleanly via GPU-composited `translate3d`.
- * The SVG tip sits at (0, 0) inside the overlay wrapper so `(x, y)` tracks the nib directly.
+ * Tilted Whiteboard Marker SVG positioned cleanly with outer GPU `translate3d`
+ * (kept isolated from Framer Motion's transform so `translate3d(x, y)` is never overwritten).
+ * The exact marker nib tip lands directly on `(point.x, point.y)` with ±2px writing jitter.
  */
 export function WhiteboardPenOverlay({
   active,
   point,
-  tone = 'tomato',
+  tone = 'navy',
 }: {
   active: boolean;
   point: PenPoint | null;
-  tone?: 'tomato' | 'teal';
+  tone?: MarkerTone;
 }) {
   const [jitterY, setJitterY] = useState(0);
 
@@ -44,55 +54,89 @@ export function WhiteboardPenOverlay({
     }
     let raf = 0;
     const tick = (t: number) => {
-      // ±2px rapid vertical hand-writing oscillation
-      setJitterY(Math.sin(t * 0.055) * 2);
+      setJitterY(Math.sin(t * 0.06) * 2.1);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
-  const tipColor = tone === 'teal' ? '#0EA5A4' : '#E04028';
+  const tipColor = MARKER_HEX[tone] ?? MARKER_HEX.navy;
+  const visible = active && point !== null;
 
   return (
-    <motion.div
+    <div
       aria-hidden
-      initial={{ opacity: 0, scale: 0.9 }}
-      animate={{
-        opacity: active && point ? 1 : 0,
-        scale: active && point ? 1 : 0.9,
-      }}
-      transition={{ duration: 0.18 }}
       style={{
         transform: point
-          ? `translate3d(${Math.round(point.x)}px, ${Math.round(point.y + jitterY)}px, 0)`
+          ? `translate3d(${point.x.toFixed(1)}px, ${(point.y + jitterY).toFixed(1)}px, 0)`
           : 'translate3d(-999px, -999px, 0)',
-        transition: 'transform 45ms linear',
+        transition: 'transform 24ms linear',
       }}
       className="pointer-events-none absolute left-0 top-0 z-40 will-change-transform"
     >
-      {/* Nib sits at exact (0, 0), marker barrel leans up-right like a real right-hand grip */}
-      <svg
-        width="54"
-        height="54"
-        viewBox="0 0 64 64"
-        fill="none"
-        className="-translate-y-[52px] drop-shadow-[0_6px_12px_rgba(35,49,64,0.22)]"
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: visible ? 1 : 0 }}
+        transition={{ duration: 0.14 }}
+        className="relative"
       >
-        <g transform="translate(2, 60) rotate(-38)">
-          {/* Nib tip at local (0,0) */}
-          <path d="M0 0 L7 -4 L7 4 Z" fill={tipColor} />
-          {/* Nib collar */}
-          <rect x="7" y="-4.5" width="7" height="9" rx="1.5" fill="#475569" />
-          {/* Grip ring */}
-          <rect x="14" y="-6" width="8" height="12" rx="2" fill={tipColor} opacity="0.92" />
-          {/* Marker barrel */}
-          <rect x="22" y="-6.5" width="36" height="13" rx="4" fill="#F8F5EE" stroke="#CBD5E1" strokeWidth="1.5" />
-          {/* Brand stripe */}
-          <rect x="27" y="-2.5" width="22" height="5" rx="2" fill={tipColor} opacity="0.22" />
-          {/* End cap */}
-          <rect x="56" y="-5.5" width="6" height="11" rx="2.5" fill="#334155" />
-        </g>
+        {/* Fresh marker ink point right under the nib */}
+        <span
+          style={{ backgroundColor: tipColor, boxShadow: `0 0 10px ${tipColor}` }}
+          className="absolute -left-[3px] -top-[3px] h-1.5 w-1.5 rounded-full opacity-75"
+        />
+        {/* Nib tip sits at SVG (2, 60) -> offset (-2px, -51px) on 54x54 viewport */}
+        <svg
+          width="54"
+          height="54"
+          viewBox="0 0 64 64"
+          fill="none"
+          style={{ transform: 'translate(-2px, -51px)' }}
+          className="drop-shadow-[0_6px_12px_rgba(30,51,77,0.22)]"
+        >
+          <g transform="translate(2, 60) rotate(-38)">
+            <path d="M0 0 L7 -3.6 L7 3.6 Z" fill={tipColor} />
+            <rect x="7" y="-4.2" width="7" height="8.4" rx="1.5" fill="#475569" />
+            <rect x="14" y="-5.8" width="8" height="11.6" rx="2" fill={tipColor} />
+            <rect x="22" y="-6.2" width="35" height="12.4" rx="4" fill="#FCF9F2" stroke="#CBD5E1" strokeWidth="1.5" />
+            <rect x="27" y="-2.2" width="22" height="4.4" rx="2" fill={tipColor} opacity="0.28" />
+            <rect x="55" y="-5.2" width="6.5" height="10.4" rx="2.5" fill={tipColor} />
+          </g>
+        </svg>
+      </motion.div>
+    </div>
+  );
+}
+
+/** Sketchy hand-drawn dry-erase marker underline stroke directly under headings / formulas. */
+export function MarkerUnderline({
+  tone = 'red',
+  animate = true,
+  className,
+}: {
+  tone?: MarkerTone;
+  animate?: boolean;
+  className?: string;
+}) {
+  const color = MARKER_HEX[tone];
+  return (
+    <motion.div
+      aria-hidden
+      initial={animate ? { clipPath: 'inset(0 100% 0 0)' } : { clipPath: 'inset(0 0% 0 0)' }}
+      animate={{ clipPath: 'inset(0 0% 0 0)' }}
+      transition={{ duration: 0.36, ease: 'easeOut' }}
+      className={cn('mt-0.5 h-[6px] w-full overflow-hidden', className)}
+    >
+      <svg viewBox="0 0 220 8" preserveAspectRatio="none" className="h-full w-full">
+        <path
+          d="M2 5 Q55 2, 110 4.5 T218 4"
+          fill="none"
+          stroke={color}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          opacity="0.72"
+        />
       </svg>
     </motion.div>
   );
@@ -119,8 +163,8 @@ function tokenizeMixed(text: string): Token[] {
 }
 
 /**
- * Progressive character-by-character handwritten text reveal with an inline caret
- * `<span ref={caretRef} />` reporting real coordinates relative to `boardRef`.
+ * Progressive character-by-character handwritten text reveal with an inline zero-width-space
+ * caret `<span ref={caretRef}>\u200B</span>` reporting exact baseline coordinates to the Marker.
  */
 export function PenText({
   text,
@@ -144,7 +188,6 @@ export function PenText({
   className?: string;
 }) {
   const tokens = useMemo(() => tokenizeMixed(text), [text]);
-  // Count discrete reveal steps: each char in plain text = 1 step; each math/code block = 1 step.
   const totalSteps = useMemo(
     () => tokens.reduce((acc, tok) => acc + (tok.type === 'text' ? tok.raw.length : 1), 0),
     [tokens],
@@ -192,7 +235,7 @@ export function PenText({
 
     const delay = SPEED_CHAR_MS[speed];
     const id = window.setTimeout(() => {
-      setRevealed((r) => Math.min(totalSteps, r + (speed === 'fast' ? 4 : 3)));
+      setRevealed((r) => Math.min(totalSteps, r + (speed === 'fast' ? 4 : 2)));
     }, delay);
     return () => window.clearTimeout(id);
   }, [active, done, interrupted, speed, revealed, totalSteps]);
@@ -204,9 +247,9 @@ export function PenText({
     if (!caret || !board || !onCaretMoveRef.current) return;
     const cRect = caret.getBoundingClientRect();
     const bRect = board.getBoundingClientRect();
-    if (cRect.height > 0) {
+    if (cRect.height > 0 && bRect.width > 0) {
       onCaretMoveRef.current({
-        x: cRect.left - bRect.left,
+        x: cRect.left - bRect.left + 2,
         y: cRect.top - bRect.top + cRect.height * 0.72,
       });
     }
@@ -227,7 +270,7 @@ export function PenText({
     } else {
       remaining -= 1;
       rendered.push(
-        <code key={i} className="mx-0.5 rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.9em]">
+        <code key={i} className="mx-0.5 rounded bg-ink/[0.06] px-1 py-0.5 font-mono text-[0.88em]">
           {tok.raw}
         </code>,
       );
@@ -238,15 +281,16 @@ export function PenText({
     <span className={className}>
       {rendered}
       {active && !done && revealed < totalSteps && !interrupted && (
-        <span ref={caretRef} className="inline-block h-[1em] w-[1px] align-baseline opacity-0" aria-hidden />
+        <span ref={caretRef} className="inline select-none text-[1em] leading-none" aria-hidden>
+          &#8203;
+        </span>
       )}
     </span>
   );
 }
 
 /**
- * Left-to-right clip-path sweep for KaTeX equations, code cards, and SVG plots,
- * gliding the pen nib horizontally across the revealed edge.
+ * Left-to-right clip-path sweep for KaTeX equations, gliding the marker nib horizontally across the math.
  */
 export function PenSweepReveal({
   active,
@@ -297,7 +341,6 @@ export function PenSweepReveal({
     let raf = 0;
     const step = (now: number) => {
       const p = Math.min(1, (now - t0) / duration);
-      // Smooth easeOutCubic
       const eased = 1 - Math.pow(1 - p, 3);
       setPct(eased * 100);
 
@@ -306,9 +349,13 @@ export function PenSweepReveal({
       if (el && board && onCaretMoveRef.current) {
         const er = el.getBoundingClientRect();
         const br = board.getBoundingClientRect();
+        // Track right across the middle-center formula width instead of the full box edges
+        const pad = Math.min(er.width * 0.22, 60);
+        const startX = er.left - br.left + pad;
+        const spanW = Math.max(40, er.width - pad * 2);
         onCaretMoveRef.current({
-          x: er.left - br.left + er.width * eased,
-          y: er.top - br.top + er.height * 0.55 + Math.sin(p * Math.PI * 6) * 3,
+          x: startX + spanW * eased,
+          y: er.top - br.top + er.height * 0.56 + Math.sin(p * Math.PI * 5) * 4,
         });
       }
 

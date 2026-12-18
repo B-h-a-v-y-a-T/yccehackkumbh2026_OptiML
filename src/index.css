@@ -32,6 +32,29 @@
 
   /* Devanagari / Tamil glyphs sit optically smaller than Latin in Inter. */
   .indic { font-family: Inter, Mukta, 'Noto Sans Devanagari', 'Noto Sans Tamil', sans-serif; line-height: 1.55; }
+
+  /* Professor dry-erase marker handwriting on open whiteboard */
+  .font-marker {
+    font-family: Kalam, Inter, Mukta, 'Noto Sans Devanagari', 'Noto Sans Tamil', cursive, sans-serif;
+    letter-spacing: 0.01em;
+    line-height: 1.48;
+  }
+}
+
+/* Multi-color professor whiteboard marker palette (Light whiteboard & Dark slateboard) */
+:root {
+  --ink-navy: #1E334D;
+  --ink-red: #C8321B;
+  --ink-blue: #0F6C7A;
+  --ink-green: #147341;
+  --ink-amber: #B45309;
+}
+.dark {
+  --ink-navy: #EDF2F7;
+  --ink-red: #F87158;
+  --ink-blue: #38BDF8;
+  --ink-green: #4ADE80;
+  --ink-amber: #FBBF24;
 }
 
 @layer utilities {
