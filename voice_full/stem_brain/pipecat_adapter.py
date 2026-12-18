@@ -92,8 +92,9 @@ def get_initial_keyterms() -> list[str]:
 
 
 _FALLBACK_SYLLABUS_INSTRUCTION = (
-    "\n\nSYLLABUS BOUNDARY: If a borderline query is unrelated to NCERT or ExamBench STEM academics, "
-    "reply concisely: \"This question is out of context, please ask relevant questions.\""
+    "\n\nSTEM GUARDRAIL: Question answers should only be on the basis of STEM "
+    "(Science, Technology, Engineering, and Mathematics). If a question is unrelated to STEM, "
+    "politely decline and ask the student to ask a STEM question."
 )
 
 

@@ -24,13 +24,11 @@ keyterm reconnect path. The bridge drives the same controller instead.
 
 from __future__ import annotations
 
-import asyncio
 import re
 
 import os
 from typing import Any, Awaitable, Callable
 
-from loguru import logger
 import config
 from core import events
 from stem_brain.controller import _NOTES_TRIGGERS, StemBrainController
@@ -43,7 +41,6 @@ from stem_brain.prompts import (
     detect_mode_command,
     sanitize_for_tts,
 )
-from stem_brain.syllabus_guardrail import GuardrailResult, get_syllabus_guardrail
 from stem_brain.visual_sidecar import VisualSidecar
 
 UpdateKeytermsFn = Callable[[list[str], str], Awaitable[list[str]]]
@@ -77,11 +74,12 @@ def get_system_prompt() -> str:
         _P2_LANGUAGE_RULE,
         "2. Answer in the language named by the [Reply language] tag (see LANGUAGE above).",
     )
-    fallback_rule = (
-        "\n\nSYLLABUS BOUNDARY: If a borderline query is unrelated to NCERT or ExamBench STEM academics, "
-        "reply concisely: \"This question is out of context, please ask relevant questions.\""
+    stem_guardrail = (
+        "\n\nSTEM GUARDRAIL: Question answers should only be on the basis of STEM "
+        "(Science, Technology, Engineering, and Mathematics). If a question is unrelated to STEM, "
+        "politely decline and ask the student to ask a STEM question."
     )
-    return _P1_HEADER + body + fallback_rule
+    return _P1_HEADER + body + stem_guardrail
 
 
 def detect_topic(transcript: str) -> str | None:
@@ -125,26 +123,8 @@ class StemBrainBridge:
         )
         self.remediation_rule: str = ""
         self.remediation_topic: str | None = None
-        self.last_guardrail: GuardrailResult | None = None
         self._pre_remediation_mode: tuple[str, bool] | None = None
         self._pending_alert: dict[str, str] | None = None
-
-    async def evaluate_guardrail(self, text: str, detected_lang: str) -> GuardrailResult | None:
-        """Run the sub-30 ms local FAISS syllabus guardrail off the event loop."""
-        try:
-            guard = get_syllabus_guardrail(preload=False)
-            res = await asyncio.to_thread(
-                guard.evaluate,
-                text,
-                self.controller.keyterm_manager.active_topic,
-                detected_lang,
-            )
-            self.last_guardrail = res
-            return res
-        except Exception as exc:
-            logger.debug(f"syllabus guardrail skipped: {exc}")
-            self.last_guardrail = None
-            return None
 
     @property
     def remediation_active(self) -> bool:
@@ -249,15 +229,6 @@ class StemBrainBridge:
             parts.append("Lecture notes were just sent to the student's screen; confirm that in one short sentence.")
         if self.remediation_rule:
             parts.append(self.remediation_rule)
-        if self.last_guardrail is not None:
-            if self.last_guardrail.decision == "IN_CONTEXT":
-                ref = self.last_guardrail.grounded_context()
-                if ref:
-                    parts.append(ref)
-            elif self.last_guardrail.decision == "BORDERLINE":
-                parts.append(
-                    "Borderline query: answer only if it relates to NCERT or ExamBench STEM; otherwise reply that it is out of context."
-                )
         return f"[Tutor mode: {' '.join(parts)}]" if parts else ""
 
     # ------------------------------------------------------------ async sidecar

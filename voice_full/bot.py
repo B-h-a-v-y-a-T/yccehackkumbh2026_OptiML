@@ -80,14 +80,6 @@ try:
 except Exception as _learn_exc:
     logger.warning(f"learning_db routes not mounted: {_learn_exc}")
 
-try:
-    from stem_brain.syllabus_guardrail import get_syllabus_guardrail
-
-    get_syllabus_guardrail(preload=True)
-    logger.info("NCERT + ExamBench syllabus guardrail preloaded")
-except Exception as _guard_exc:
-    logger.warning(f"syllabus guardrail preload skipped: {_guard_exc}")
-
 # ---------------------------------------------------------------- Voice Lock API
 # Enrollment happens over plain HTTP before (or during) the call. Only the
 # L2-normalised speaker vector is kept, in RAM, under an ephemeral token; the

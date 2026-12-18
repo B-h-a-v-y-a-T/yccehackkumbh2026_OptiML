@@ -25,7 +25,6 @@ from pipecat.frames.frames import (
     OutputTransportMessageUrgentFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
-    TTSSpeakFrame,
     TTSUpdateSettingsFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -134,24 +133,6 @@ class TranscriptGuard(FrameProcessor):
             await self.session.emit(mode_ev)
         await self._route_tts_language(reply_lang, text)
 
-        # Pre-LLM sub-30 ms Syllabus Guardrail short-circuit
-        guard_res = await self.brain.evaluate_guardrail(text, reply_lang)
-        if guard_res is not None:
-            await self.session.emit(
-                events.guardrail_update_event(
-                    turn_id=self.session.turn_id,
-                    decision=guard_res.decision,
-                    score=guard_res.score,
-                    source=guard_res.source,
-                    latency_ms=guard_res.latency_ms,
-                    query=guard_res.query,
-                )
-            )
-            if guard_res.decision == "OUT_OF_CONTEXT":
-                logger.info(f"syllabus guardrail blocked turn {self.session.turn_id} ({guard_res.score:.3f}, {guard_res.latency_ms}ms)")
-                await self.push_frame(TTSSpeakFrame(text=guard_res.refusal_text), FrameDirection.DOWNSTREAM)
-                return
-
         await self.push_frame(frame, direction)
         self._launch_sidecar(text, reply_lang)
 
@@ -176,21 +157,6 @@ class TranscriptGuard(FrameProcessor):
         if mode_ev is not None:
             await self.session.emit(mode_ev)
         await self._route_tts_language(reply_lang, text)
-        guard_res = await self.brain.evaluate_guardrail(text, reply_lang)
-        if guard_res is not None:
-            await self.session.emit(
-                events.guardrail_update_event(
-                    turn_id=self.session.turn_id,
-                    decision=guard_res.decision,
-                    score=guard_res.score,
-                    source=guard_res.source,
-                    latency_ms=guard_res.latency_ms,
-                    query=guard_res.query,
-                )
-            )
-            if guard_res.decision == "OUT_OF_CONTEXT":
-                await self.push_frame(TTSSpeakFrame(text=guard_res.refusal_text), FrameDirection.DOWNSTREAM)
-                return
         await self.push_frame(
             LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True),
             FrameDirection.DOWNSTREAM,

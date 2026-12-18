@@ -183,7 +183,7 @@ export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms, voiceLo
                     : 'IN-SYLLABUS'}
             </span>
           ) : (
-            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] text-muted ring-1 ring-inset ring-ink/10">READY</span>
+            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-600 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-400">STEM-ONLY</span>
           )
         }>
           {state.guardrail ? (
@@ -199,7 +199,7 @@ export function TelemetryHUD({ state, keytermsEnabled, onToggleKeyterms, voiceLo
               )}
             </div>
           ) : (
-            <p className="text-[11px] text-muted">NCERT + ExamBench FAISS index armed (&lt; 30 ms)</p>
+            <p className="text-[11px] text-muted">System prompt guardrail: answers restricted to STEM topics</p>
           )}
         </Section>
 
