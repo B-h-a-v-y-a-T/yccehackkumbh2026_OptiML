@@ -1,4 +1,4 @@
-# VaniSTEM — UI-only frontend
+# STEMina — UI-only frontend
 
 A real-time, interruptible Indian vernacular voice STEM tutor: landing page + Live Studio. No backend or API keys needed. Everything live runs on a mock transport.
 

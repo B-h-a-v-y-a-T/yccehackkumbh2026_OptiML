@@ -3,8 +3,10 @@
  *
  * Everything "live" in the Studio (orb, captions, morphing cards, keyterms,
  * latency numbers, barge-in) is driven from here. Internally it plays scripted
- * timelines that emit the exact `ServerMessage` shapes from `types/rtvi.ts`
- * into the shared, pure `sessionReducer`.
+ * timelines that emit the exact `ServerMessage` shapes from `types/rtvi.ts`.
+ * Telemetry + bot events go to the pure `sessionReducer`; Person 2's
+ * stem_brain messages go to `handleStemBrainMessage` (useStemBrainEvents) —
+ * the very same function the live RTVI listener calls, turn_id guard included.
  *
  * To go live: write `useVoiceSession` with the same return type
  * (`VoiceSession`), connect a Pipecat/RTVI client, call
@@ -15,9 +17,12 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { MutableRefObject } from 'react';
 import { initialSessionState, sessionReducer } from '../lib/sessionReducer';
 import type { SessionState } from '../lib/sessionReducer';
+import { isStemRouted } from '../types/rtvi';
 import type { ServerMessage } from '../types/rtvi';
-import { SCRIPTS } from '../data/stemContent';
+import { BIG_O_CARD, LECTURE_NOTES_MD, MODE_CYCLE, SCRIPTS, STALE_TEST_CARD } from '../data/stemContent';
 import type { TurnScript } from '../data/stemContent';
+import { useStemBrainEvents } from './useStemBrainEvents';
+import type { StemBrainEvents } from './useStemBrainEvents';
 
 export interface MicDevice {
   id: string;
@@ -28,6 +33,8 @@ export type StarterId = 'dsa' | 'circuits' | 'bigO';
 
 export interface VoiceSession {
   state: SessionState;
+  /** Person 2 stem_brain view + actions (mode, notes, follow-ups, notices). */
+  stem: StemBrainEvents;
   /** 0‥1 audio level, updated every frame without re-rendering. */
   levelRef: MutableRefObject<number>;
   muted: boolean;
@@ -45,9 +52,19 @@ export interface VoiceSession {
     runStarter: (id: StarterId) => void;
   };
   simulator: {
+    /** keyterms_update + code_highlight (python, follow_ups). */
     hinglishDsaTurn: () => void;
     bargeIn: () => void;
+    /** keyterms_update + formula_card (KVL, misconception_alert + follow_ups). */
     marathiCircuitsTurn: () => void;
+    /** keyterms_update + mini_plot (O(n log n) vs O(n^2)). */
+    bigOPlotTurn: () => void;
+    /** mode_update, cycling personality / socratic. */
+    modeUpdate: () => void;
+    /** lecture_notes → opens the notes drawer. */
+    lectureNotes: () => void;
+    /** ui_morph with turn_id 1 after a higher turn: must be ignored. */
+    staleTurnTest: () => void;
     noisyRecovery: () => void;
     reset: () => void;
     playDemo: () => void;
@@ -66,7 +83,14 @@ const NOISY_FLOOR = -31;
 const jitter = (base: number, spread: number) => Math.round(base + (Math.random() * 2 - 1) * spread);
 
 export function useMockVoiceSession(): VoiceSession {
-  const [state, dispatch] = useReducer(sessionReducer, initialSessionState, (s) => sessionReducer(s, { kind: 'reset' }));
+  const [core, dispatch] = useReducer(sessionReducer, initialSessionState, (s) => sessionReducer(s, { kind: 'reset' }));
+  const stem = useStemBrainEvents({ onLog: (e) => dispatch({ kind: 'stem_log', ...e }) });
+  const { handleStemBrainMessage, onUserStartedSpeaking, markCardPending, reset: resetStem, latestTurnIdRef } = stem;
+  const state = useMemo<SessionState>(
+    () => ({ ...core, topic: stem.state.topic, keyterms: stem.state.keyterms, card: stem.state.card, cardVersion: stem.state.cardVersion }),
+    [core, stem.state.topic, stem.state.keyterms, stem.state.card, stem.state.cardVersion],
+  );
+  const modeIdx = useRef(0);
   const [muted, setMuted] = useState(false);
   const [keytermsEnabled, setKeytermsEnabledState] = useState(true);
   const [noiseFloorDb, setNoiseFloorDb] = useState(QUIET_FLOOR);
@@ -90,7 +114,21 @@ export function useMockVoiceSession(): VoiceSession {
   const looseTimers = useRef(new Set<number>());
 
   // ── transport helpers ─────────────────────────────────────────────────────
-  const emit = useCallback((msg: ServerMessage) => dispatch({ kind: 'server', msg }), []);
+  const emit = useCallback(
+    (msg: ServerMessage) => {
+      if (isStemRouted(msg)) {
+        // Same entry point (and turn_id guard) as the live RTVI listener.
+        handleStemBrainMessage(msg);
+        return;
+      }
+      if (msg.type === 'telemetry') {
+        if (msg.vad === 'BARGE_IN' || msg.vad === 'SPEAKING') onUserStartedSpeaking();
+        if (msg.final_transcript !== undefined) markCardPending();
+      }
+      dispatch({ kind: 'server', msg });
+    },
+    [handleStemBrainMessage, markCardPending, onUserStartedSpeaking],
+  );
 
   const at = useCallback((turn: number, delay: number, fn: () => void) => {
     const id = window.setTimeout(() => {
@@ -192,10 +230,11 @@ export function useMockVoiceSession(): VoiceSession {
       // Student voice onset detected → server flushes TTS and reports cutoff.
       emit({ type: 'telemetry', turn_id: newTurn, vad: 'BARGE_IN', barge_in_ms: cutoff });
 
-      // Late packets from the interrupted turn still arrive over the network —
-      // the reducer's turn_id filter must drop them.
+      // Late packets from the interrupted turn still arrive over the network.
+      // The reducer drops the stale bot text; the stale ui_morph lands after the
+      // new turn's keyterms_update (~770 ms), so Person 2's turn_id rule drops it.
       later(110, () => emit({ type: 'bot-tts-text', turn_id: oldTurn, text: ' …aur phir relaxation step' }));
-      later(240, () => emit({ type: 'ui_morph', turn_id: oldTurn, card: SCRIPTS.dsa.card }));
+      later(950, () => emit({ type: 'ui_morph', turn_id: oldTurn, card: SCRIPTS.dsa.card }));
 
       playTurn(next, newTurn, { startDelay: 380, userAlreadySpeaking: true });
     },
@@ -249,15 +288,36 @@ export function useMockVoiceSession(): VoiceSession {
   const reset = useCallback(() => {
     cancelAll();
     serverTurn.current = 0;
+    modeIdx.current = 0;
     setMuted(false);
     setNoiseFloorDb(QUIET_FLOOR);
+    resetStem();
     dispatch({ kind: 'reset' });
-  }, [cancelAll]);
+  }, [cancelAll, resetStem]);
 
   const simulator = useMemo<VoiceSession['simulator']>(
     () => ({
       hinglishDsaTurn: () => startTurn(SCRIPTS.dsa),
       marathiCircuitsTurn: () => startTurn(SCRIPTS.circuits),
+      bigOPlotTurn: () => startTurn(SCRIPTS.bigO),
+      modeUpdate: () => {
+        const m = MODE_CYCLE[modeIdx.current++ % MODE_CYCLE.length];
+        emit({ type: 'mode_update', turn_id: serverTurn.current, personality: m.personality, socratic: m.socratic });
+      },
+      lectureNotes: () => emit({ type: 'lecture_notes', turn_id: serverTurn.current, markdown: LECTURE_NOTES_MD }),
+      staleTurnTest: () => {
+        ensureLive();
+        const latest = Math.max(serverTurn.current, latestTurnIdRef.current);
+        if (latest < 2) {
+          // Need a turn newer than 1 on the board first.
+          cancelTurn(serverTurn.current);
+          const turn = (serverTurn.current = Math.max(2, latest + 1));
+          emit({ type: 'keyterms_update', turn_id: turn, topic: SCRIPTS.bigO.topic, keyterms: SCRIPTS.bigO.keyterms });
+          emit({ type: 'ui_morph', turn_id: turn, card: BIG_O_CARD });
+        }
+        dispatch({ kind: 'sys_log', text: `▶ guard test: ui_morph turn_id 1 vs latest ${Math.max(2, latest)}` });
+        later(700, () => emit({ type: 'ui_morph', turn_id: 1, card: STALE_TEST_CARD }));
+      },
       noisyRecovery: () => startTurn(SCRIPTS.recovery, { noisy: true }),
       bargeIn: () => {
         ensureLive();
@@ -288,7 +348,7 @@ export function useMockVoiceSession(): VoiceSession {
         later(17600, () => startTurn(SCRIPTS.recovery, { noisy: true }));
       },
     }),
-    [at, bargeInto, cancelTurn, emit, ensureLive, later, reset, startTurn],
+    [at, bargeInto, cancelTurn, emit, ensureLive, later, latestTurnIdRef, reset, startTurn],
   );
 
   const controls = useMemo<VoiceSession['controls']>(
@@ -323,6 +383,7 @@ export function useMockVoiceSession(): VoiceSession {
 
   return {
     state,
+    stem,
     levelRef,
     muted,
     keytermsEnabled,

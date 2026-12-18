@@ -5,8 +5,9 @@ import type { OrbState } from '../../lib/sessionReducer';
 import { demoSpeechMetrics } from '../../lib/audio';
 import type { VoiceAgentMode } from '../../types/voice';
 import { VoiceAgentOrb } from './VoiceAgentOrb';
+import { useTheme } from '../../lib/theme';
 
-/** Orb states VaniSTEM renders; PROCESSING = end-of-speech → first tutor audio. */
+/** Orb states STEMina renders; PROCESSING = end-of-speech → first tutor audio. */
 export type VaniOrbState = OrbState | 'PROCESSING';
 
 export const ORB_COLORS: Record<VaniOrbState, string> = {
@@ -45,13 +46,16 @@ const LIGHT_EMOTIONS = {
 };
 
 /**
- * VaniSTEM adapter around the ported `VoiceAgentOrb`:
+ * STEMina adapter around the ported `VoiceAgentOrb`:
  * listening/idle/processing → `voice-ring` ribbon, speaking → WebGL sphere,
  * barge-in → ring snaps back with a rose "negative" tint plus a cutoff flash.
  */
 export function VaniVoiceOrb({ state, size, levelRef, micAnalyser = null, className, appearance }: Props) {
-  // Original OptiML look in both themes; set `appearance="light"` to opt into the oat/ink variant.
+  // Listening ring keeps the original OptiML look in both themes (opt into its oat/ink variant
+  // with `appearance="light"`). The speaking orb always follows the theme: oat centre in light mode.
+  const { theme } = useTheme();
   const light = appearance === 'light';
+  const speakingAppearance = appearance ?? theme;
   const level = useCallback(() => {
     if (levelRef) return levelRef.current;
     const t = performance.now() / 1000;
@@ -72,8 +76,7 @@ export function VaniVoiceOrb({ state, size, levelRef, micAnalyser = null, classN
         emotion={state === 'BARGE_IN' ? 'negative' : light ? 'calm' : null}
         sensitivity={1.35}
         hoverBend
-        sphereStyle={{ palette: light ? 'vaniLight' : 'vani' }}
-        sphereAppearance={light ? 'light' : 'dark'}
+        sphereAppearance={speakingAppearance}
         ringType={light ? 'signal' : 'ring'}
         ringTheme={light ? 'light' : 'dark'}
         ringColor={light ? '#36495E' : undefined}

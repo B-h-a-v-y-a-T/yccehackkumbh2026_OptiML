@@ -39,7 +39,7 @@ export function Navbar({ activeLang, onLang, onLaunch }: Props) {
       )}
     >
       <nav className="flex h-[72px] w-full items-center justify-between gap-4 px-6 sm:px-10 lg:px-14 xl:px-16">
-        <a href="#top" aria-label="VaniSTEM home"><BrandMark /></a>
+        <a href="#top" aria-label="STEMina home"><BrandMark /></a>
 
         <div className="flex items-center gap-1 sm:gap-2">
           <div className="hidden items-center gap-1 md:flex" role="tablist" aria-label="Preview language">

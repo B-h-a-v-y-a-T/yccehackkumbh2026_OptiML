@@ -57,7 +57,7 @@ export function PreviewCard({ active, onChange }: Props) {
               </div>
               <div className="max-w-[94%]">
                 <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-tomato-600 dark:text-tomato-400">
-                  <Volume2 size={11} /> VaniSTEM · speaking
+                  <Volume2 size={11} /> STEMina · speaking
                 </div>
                 <div className="indic rounded-2xl rounded-tl-md border border-tomato/25 bg-tomato/[0.07] px-4 py-3 text-[15px] leading-relaxed">
                   {tab.tutor}

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Activity, PhoneOff, RotateCcw, X } from 'lucide-react';
+import { Activity, CheckCircle2, Info, NotebookText, PhoneOff, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useMockVoiceSession } from '../../hooks/useMockVoiceSession';
 import { VaniVoiceOrb } from '../voice/VaniVoiceOrb';
@@ -9,6 +9,11 @@ import { BrandMark } from '../common/BrandMark';
 import { CompanionCanvas } from './CompanionCanvas';
 import { TelemetryHUD } from './TelemetryHUD';
 import { SimulatorBar } from './SimulatorBar';
+import { KeytermRibbon } from './KeytermRibbon';
+import { TeachingModePills } from './TeachingModePills';
+import { LectureNotesDrawer } from './LectureNotesDrawer';
+import type { StemNotice } from '../../hooks/useStemBrainEvents';
+import { cn } from '../../lib/cn';
 
 interface Props {
   onBack: () => void;
@@ -27,6 +32,42 @@ function useOrbSize() {
   return size;
 }
 
+const NOTICE_ICON = { info: Info, ok: CheckCircle2, warn: TriangleAlert } as const;
+
+/** Short-lived status line under the header (follow-up chosen, stale card ignored, …). */
+function NoticeToast({ notice, onDone }: { notice: StemNotice | null; onDone: () => void }) {
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(onDone, notice.tone === 'warn' ? 4200 : 3200);
+    return () => window.clearTimeout(id);
+  }, [notice, onDone]);
+  const Icon = notice ? NOTICE_ICON[notice.tone] : Info;
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-[70px] z-40 -translate-x-1/2">
+      <AnimatePresence mode="wait">
+        {notice && (
+          <motion.div
+            key={notice.id}
+            role="status"
+            initial={{ opacity: 0, y: -8, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.22 }}
+            className={cn(
+              'indic inline-flex max-w-[min(640px,90vw)] items-center gap-2 rounded-full border bg-panel/95 px-4 py-2 text-[13px] shadow-xl backdrop-blur',
+              notice.tone === 'warn' && 'border-rose/40',
+              notice.tone === 'ok' && 'border-emerald-500/40',
+            )}
+          >
+            <Icon size={14} className={cn('shrink-0', notice.tone === 'warn' ? 'text-rose' : notice.tone === 'ok' ? 'text-emerald-500' : 'text-dusk')} />
+            <span className="truncate">{notice.text}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /**
  * Focused Live Studio: the whiteboard takes ~¾ of the screen, the voice orb sits centred below it.
  * Telemetry opens from the header; the demo simulator stays hidden behind Ctrl+Shift+D.
@@ -34,11 +75,17 @@ function useOrbSize() {
 export function StudioPage({ onBack, autoplayDemo }: Props) {
   // ↓ Swap this one line for a real `useVoiceSession()` once the backend exists.
   const session = useMockVoiceSession();
-  const { state, controls, simulator } = session;
+  const { state, controls, simulator, stem } = session;
   const orbSize = useOrbSize();
 
   const [hudOpen, setHudOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+
+  // Every new lecture_notes payload opens the drawer.
+  useEffect(() => {
+    if (stem.state.notesVersion > 0) setNotesOpen(true);
+  }, [stem.state.notesVersion]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -47,6 +94,7 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
         setSimOpen((o) => !o);
       } else if (e.key === 'Escape') {
         setHudOpen(false);
+        setNotesOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -71,11 +119,31 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas px-4">
       {/* ── Header ── */}
-      <header className="flex h-16 shrink-0 items-center justify-between">
-        <button onClick={onBack} aria-label="Back to home" className="rounded-md px-1 py-1 transition hover:opacity-80">
+      <header className="flex h-16 shrink-0 items-center gap-4">
+        <button onClick={onBack} aria-label="Back to home" className="shrink-0 rounded-md px-1 py-1 transition hover:opacity-80">
           <BrandMark />
         </button>
-        <div className="flex items-center gap-2">
+        <KeytermRibbon topic={state.topic} keyterms={state.keyterms} enabled={session.keytermsEnabled} variant="inline" className="hidden flex-1 md:flex" />
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
+          <AnimatePresence>
+            {stem.state.notes && (
+              <motion.button
+                key="notes"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                onClick={() => setNotesOpen(true)}
+                className="relative inline-flex items-center gap-2 rounded-full border border-tomato/30 bg-tomato/10 px-3.5 py-2 text-[12px] font-medium text-tomato-700 transition hover:bg-tomato/15 dark:text-tomato-300"
+              >
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-tomato opacity-60" />
+                  <span className="relative h-1.5 w-1.5 rounded-full bg-tomato" />
+                </span>
+                <NotebookText size={13} /> <span className="hidden lg:inline">Session Notes Ready</span>
+              </motion.button>
+            )}
+          </AnimatePresence>
           <ThemeToggle />
           <button
             onClick={() => setHudOpen((o) => !o)}
@@ -108,6 +176,9 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
           cardVersion={state.cardVersion}
           onRecoveryChoose={controls.chooseRecoveryOption}
           onStarter={controls.runStarter}
+          cardLoading={stem.state.cardLoading}
+          onFollowUp={stem.chooseFollowUp}
+          selectedFollowUp={stem.state.suggestedFollowUp}
         />
       </div>
 
@@ -149,7 +220,11 @@ export function StudioPage({ onBack, autoplayDemo }: Props) {
         )}
       </AnimatePresence>
 
-      {simOpen && <SimulatorBar open onOpenChange={setSimOpen} sim={simulator} onHeight={() => {}} />}
+      {/* Bottom-left demo simulator: collapsed pill by default; Ctrl+Shift+D toggles it open. */}
+      <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} />
+
+      <NoticeToast notice={stem.state.notice} onDone={stem.dismissNotice} />
+      <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
 
       <AnimatePresence>
         {ended && (

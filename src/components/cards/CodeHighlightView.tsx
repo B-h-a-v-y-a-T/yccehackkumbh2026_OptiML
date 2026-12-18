@@ -26,15 +26,15 @@ function tokenize(line: string) {
 }
 
 export function CodeHighlightView({ card, size = 'lg' }: { card: CodeHighlightCard; size?: 'sm' | 'lg' }) {
-  const lines = card.code.split('\n');
+  const lines = card.code;
   const hl = new Set(card.highlight_lines);
   const lg = size === 'lg';
   return (
     <CardShell icon={Code2} kind="code_highlight" title={card.title} size={size} accent="dusk"
-      right={<span className="rounded-md bg-ink/[0.04] px-2 py-0.5 font-mono text-[10px] text-muted dark:bg-white/5">{card.language}</span>}
+      right={<span className="rounded-md bg-dusk/10 px-2 py-0.5 font-mono text-[10.5px] lowercase text-dusk-600 ring-1 ring-inset ring-dusk/20 dark:text-dusk-300">{card.language}</span>}
     >
       <div className="flex h-full min-h-0 flex-col gap-3">
-        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-[var(--code-bg)] py-2.5">
+        <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-[var(--code-bg)] py-2.5">
           <pre className={cn('font-mono', lg ? 'text-[clamp(11.5px,1.05vw,14px)] leading-[1.75]' : 'text-[10.5px] leading-[1.6]')}>
             {lines.map((line, i) => {
               const n = i + 1;
@@ -55,7 +55,6 @@ export function CodeHighlightView({ card, size = 'lg' }: { card: CodeHighlightCa
             })}
           </pre>
         </div>
-        <p className={cn('indic text-ink/80', lg ? 'text-[14px]' : 'line-clamp-2 text-[12px]')}>{card.caption}</p>
       </div>
     </CardShell>
   );

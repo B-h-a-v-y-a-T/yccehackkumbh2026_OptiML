@@ -11,7 +11,7 @@ const FACTS = [
   { to: 24, suffix: '×7', label: 'a patient tutor for the 11 pm hostel-room doubt' },
 ];
 
-/** Photo collage with scroll parallax: who VaniSTEM is for. */
+/** Photo collage with scroll parallax: who STEMina is for. */
 export function ClassroomStory() {
   const ref = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] });
@@ -28,7 +28,7 @@ export function ClassroomStory() {
             align="left"
             eyebrow="Made for India's classrooms"
             title={<>Doubts don't wait for <em className="text-tomato">office hours.</em></>}
-            sub="Most students think in their mother tongue and study in English. VaniSTEM meets them in between — in a noisy hostel, a packed lab, or a 200-seat auditorium."
+            sub="Most students think in their mother tongue and study in English. STEMina meets them in between — in a noisy hostel, a packed lab, or a 200-seat auditorium."
             className="mb-10"
           />
           <div className="space-y-5">

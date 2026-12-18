@@ -33,7 +33,7 @@ export function LandingPage({ onLaunch }: Props) {
         <HowItWorks />
 
         <section id="preview" className="mx-auto max-w-6xl px-6 py-16 lg:px-10">
-          <SectionHeading eyebrow="Interactive preview" title={<>Same doubt. <em className="text-tomato">Three languages.</em></>} sub="Switch tabs to hear how VaniSTEM answers — and watch the matching card morph alongside." />
+          <SectionHeading eyebrow="Interactive preview" title={<>Same doubt. <em className="text-tomato">Three languages.</em></>} sub="Switch tabs to hear how STEMina answers — and watch the matching card morph alongside." />
           <Reveal><PreviewCard active={tab} onChange={setTab} /></Reveal>
         </section>
 

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Cpu, FlaskConical, Languages, RotateCcw, Waves, X, Zap } from 'lucide-react';
+import { Cpu, FlaskConical, Languages, LineChart, NotebookText, RotateCcw, ShieldCheck, SlidersHorizontal, Waves, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { VoiceSession } from '../../hooks/useMockVoiceSession';
@@ -14,11 +14,15 @@ interface Props {
 }
 
 const ACTIONS: Array<{ key: keyof VoiceSession['simulator']; label: string; icon: LucideIcon; tone: string }> = [
-  { key: 'hinglishDsaTurn', label: 'Simulate Hinglish DSA Turn', icon: Cpu, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
-  { key: 'bargeIn', label: 'Simulate Barge-In (< 300 ms)', icon: Zap, tone: 'hover:border-rose/50 [&_svg]:text-rose' },
-  { key: 'marathiCircuitsTurn', label: 'Simulate Marathi Circuits Turn', icon: Languages, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
-  { key: 'noisyRecovery', label: 'Simulate Noisy-Room Recovery', icon: Waves, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },
-  { key: 'reset', label: 'Reset Session', icon: RotateCcw, tone: 'hover:border-ink/30 [&_svg]:text-muted' },
+  { key: 'hinglishDsaTurn', label: 'Keyterms + Code (python)', icon: Cpu, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
+  { key: 'marathiCircuitsTurn', label: 'Formula · KVL + Misconception', icon: Languages, tone: 'hover:border-tomato/50 [&_svg]:text-tomato' },
+  { key: 'bigOPlotTurn', label: 'Mini Plot · n log n vs n²', icon: LineChart, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },
+  { key: 'modeUpdate', label: 'Mode Update', icon: SlidersHorizontal, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },
+  { key: 'lectureNotes', label: 'Lecture Notes', icon: NotebookText, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },
+  { key: 'staleTurnTest', label: 'Simulate Stale Turn (Barge-In Guard Test)', icon: ShieldCheck, tone: 'hover:border-rose/50 [&_svg]:text-rose' },
+  { key: 'bargeIn', label: 'Barge-In (< 300 ms)', icon: Zap, tone: 'hover:border-rose/50 [&_svg]:text-rose' },
+  { key: 'noisyRecovery', label: 'Noisy-Room Recovery', icon: Waves, tone: 'hover:border-dusk/50 [&_svg]:text-dusk' },
+  { key: 'reset', label: 'Reset', icon: RotateCcw, tone: 'hover:border-ink/30 [&_svg]:text-muted' },
 ];
 
 /** Floating dev pill bar (Ctrl+Shift+D) that drives the mock transport. */
@@ -32,7 +36,7 @@ export function SimulatorBar({ open, onOpenChange, sim, onHeight }: Props) {
     return () => ro.disconnect();
   }, [onHeight]);
   return (
-    <div ref={ref} className="pointer-events-none absolute bottom-[72px] left-4 right-4 z-30 flex items-end">
+    <div ref={ref} className="pointer-events-none absolute bottom-4 left-4 right-4 z-30 flex items-end">
       <AnimatePresence mode="wait" initial={false}>
         {open ? (
           <motion.div

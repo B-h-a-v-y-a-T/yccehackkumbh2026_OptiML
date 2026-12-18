@@ -2,7 +2,7 @@ import type { VoiceOrbEmotion, VoiceOrbState, VoiceRingType } from 'voice-ring';
 
 export type VoiceAgentMode = VoiceOrbState; // 'idle' | 'listening' | 'processing' | 'speaking'
 
-/** `vani` = VaniSTEM brand (Tomato Red / Slate Blue / Oat White); others are the original presets. */
+/** `vani` = STEMina brand (Tomato Red / Slate Blue / Oat White); others are the original presets. */
 export type SpeakingPaletteId = 'vani' | 'vaniLight' | 'aurora' | 'cobalt' | 'coral' | 'emerald';
 
 export interface AudioMetrics {

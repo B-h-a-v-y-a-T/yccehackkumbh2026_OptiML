@@ -96,3 +96,9 @@
 /* Recharts tweaks */
 .recharts-cartesian-grid line { stroke: var(--line); }
 .recharts-text { fill: rgb(var(--muted)); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+
+/* Typing caret for the hero tagline */
+@keyframes caret {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}

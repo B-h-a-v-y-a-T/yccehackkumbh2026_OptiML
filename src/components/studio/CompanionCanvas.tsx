@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Code2, LineChart, Sigma, Waves } from 'lucide-react';
+import { Code2, LineChart, Loader2, Sigma, Waves } from 'lucide-react';
 import type { StemCard } from '../../types/rtvi';
 import type { StarterId } from '../../hooks/useMockVoiceSession';
 import { CardView } from '../cards/CardView';
@@ -10,6 +10,10 @@ interface Props {
   onRecoveryChoose: (optionId: string) => void;
   /** Starter doubts shown on the empty board. */
   onStarter?: (id: StarterId) => void;
+  /** A visual for the current turn is on its way (cleared by ui_morph or the student speaking). */
+  cardLoading?: boolean;
+  onFollowUp?: (text: string) => void;
+  selectedFollowUp?: string | null;
 }
 
 const STARTERS: Array<{ id: StarterId; label: string }> = [
@@ -65,21 +69,39 @@ function EmptyState({ onStarter }: { onStarter?: (id: StarterId) => void }) {
 }
 
 /** Calm card container that cross-morphs between the 4 contract card types. */
-export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter }: Props) {
+export function CompanionCanvas({ card, cardVersion, onRecoveryChoose, onStarter, cardLoading, onFollowUp, selectedFollowUp }: Props) {
   return (
     <div className="relative h-full min-h-0 overflow-hidden rounded-[22px] border bg-panel p-[clamp(16px,2.2vw,28px)] shadow-card">
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-dots opacity-60 [mask-image:radial-gradient(80%_70%_at_50%_50%,transparent_40%,#000)]" />
       <AnimatePresence mode="wait">
         <motion.div
-          key={card ? `${card.type}-${cardVersion}` : 'empty'}
+          key={card ? `${card.card_type}-${cardVersion}` : 'empty'}
           className="relative h-full"
           initial={{ opacity: 0, y: 14, scale: 0.985, filter: 'blur(6px)' }}
           animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
           exit={{ opacity: 0, y: -10, scale: 0.99, filter: 'blur(6px)' }}
           transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
         >
-          {card ? <CardView card={card} size="lg" onRecoveryChoose={onRecoveryChoose} /> : <EmptyState onStarter={onStarter} />}
+          {card ? (
+            <CardView card={card} size="lg" onRecoveryChoose={onRecoveryChoose} onFollowUp={onFollowUp} selectedFollowUp={selectedFollowUp} />
+          ) : (
+            <EmptyState onStarter={onStarter} />
+          )}
         </motion.div>
+      </AnimatePresence>
+      <AnimatePresence>
+        {cardLoading && (
+          <motion.div
+            key="loading"
+            role="status"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="absolute right-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border bg-panel/90 px-3 py-1.5 font-mono text-[11px] text-muted shadow-card backdrop-blur"
+          >
+            <Loader2 size={13} className="animate-spin text-tomato" /> Preparing visual…
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );

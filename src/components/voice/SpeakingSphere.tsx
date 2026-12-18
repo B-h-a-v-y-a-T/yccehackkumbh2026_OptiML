@@ -1,6 +1,6 @@
 /**
  * Ported from B-h-a-v-y-a-T/yccehackkumbh2026_OptiML (main, commit 2e094c6) —
- * "Add voice agent animations". Changes: VaniSTEM `vani` palette (default),
+ * "Add voice agent animations". Changes: STEMina `vani` palette (default),
  * import paths, TS 5.6 typed-array generics.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -20,8 +20,8 @@ interface SpherePaletteColors {
 }
 
 const PALETTES: Record<SpeakingPaletteId, SpherePaletteColors> = {
-  // VaniSTEM brand: Tomato Red #E04028 rims & rays, Slate Blue #485E75 halo, Oat White highlights
-  // VaniSTEM light mode: deep slate + tomato pigments that read on Oat White
+  // STEMina brand: Tomato Red #E04028 rims & rays, Slate Blue #485E75 halo, Oat White highlights
+  // STEMina light mode: deep slate + tomato pigments that read on Oat White
   vaniLight: {
     blue: new THREE.Color(0.28, 0.37, 0.46),
     violet: new THREE.Color(0.36, 0.40, 0.52),
@@ -122,7 +122,7 @@ uniform vec3 uColStreak;
 uniform vec3 uColEcho;
 
 uniform sampler2D uSpokeTex;
-// 0 = original glow-on-black, 1 = VaniSTEM light mode (ink on oat paper)
+// 0 = original glow-on-black, 1 = STEMina light mode (ink on oat paper)
 uniform float uLight;
 uniform vec3 uPaper;
 uniform vec3 uInk;

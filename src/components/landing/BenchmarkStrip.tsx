@@ -105,7 +105,12 @@ export function BenchmarkStrip({ onLaunch }: { onLaunch: () => void }) {
 
       <footer className="border-t border-dusk/15">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-7 text-[13px] text-muted lg:px-10">
-          <BrandMark />
+          <span className="flex items-baseline gap-3">
+            <BrandMark />
+            <span className="font-serif text-[15px] italic text-ink/80 dark:text-oat/80">
+              Ask all day. <span className="text-tomato">Learn all night.</span>
+            </span>
+          </span>
           <span className="indic">हिन्दी · मराठी · தமிழ் — with English, the way India studies.</span>
           <span className="font-mono text-[11px]">UI demo build · photos via Unsplash</span>
         </div>

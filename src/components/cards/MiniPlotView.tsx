@@ -1,58 +1,114 @@
 import { LineChart as LineIcon } from 'lucide-react';
-import { CartesianGrid, Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useMemo } from 'react';
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { MiniPlotCard } from '../../types/rtvi';
 import { CardShell } from './CardShell';
-import { cn } from '../../lib/cn';
 
-const FALLBACK = ['#E0336E', '#485E75', '#94A3B8', '#E04028'];
+const PALETTE = ['#485E75', '#E0336E', '#E04028', '#94A3B8', '#0EA5A4'];
+
+/** Prettifies "O(n^2)" → "O(n²)" for labels. */
+const pretty = (s: string) => s.replace(/\^2\b/g, '²').replace(/\^3\b/g, '³');
+
+/**
+ * Person 2's `series: [{ name, points: [{x, y}] }]` → Recharts rows `[{ x, s0, s1, … }]`.
+ * Series may have different x values; gaps are bridged with `connectNulls`.
+ */
+export function toRechartsRows(series: MiniPlotCard['series']) {
+  const xs = Array.from(new Set(series.flatMap((s) => s.points.map((p) => p.x)))).sort((a, b) => a - b);
+  const lookup = series.map((s) => new Map(s.points.map((p) => [p.x, p.y])));
+  return xs.map((x) => {
+    const row: Record<string, number> = { x };
+    lookup.forEach((m, i) => {
+      const y = m.get(x);
+      if (y !== undefined) row[`s${i}`] = y;
+    });
+    return row;
+  });
+}
+
+function paramText(v: unknown): string {
+  if (v === null || v === undefined) return String(v);
+  if (typeof v === 'object') {
+    const j = JSON.stringify(v);
+    return j.length > 24 ? `${j.slice(0, 23)}…` : j;
+  }
+  return String(v);
+}
 
 export function MiniPlotView({ card, size = 'lg' }: { card: MiniPlotCard; size?: 'sm' | 'lg' }) {
   const lg = size === 'lg';
-  const markerRow = card.marker && card.data.find((d) => d.x === card.marker!.x);
-  const markerY = markerRow && card.marker ? markerRow[card.marker.series_key] : undefined;
+  const rows = useMemo(() => toRechartsRows(card.series), [card.series]);
+  const params = Object.entries(card.params ?? {});
 
   return (
-    <CardShell icon={LineIcon} kind="mini_plot" title={card.title} size={size} accent="dusk"
+    <CardShell
+      icon={LineIcon}
+      kind="mini_plot"
+      title={pretty(card.title)}
+      size={size}
+      accent="dusk"
       right={
-        <div className="hidden items-center gap-3 sm:flex">
-          {card.series.map((s, i) => (
-            <span key={s.key} className="flex items-center gap-1.5 font-mono text-[11px] text-muted">
-              <span className="h-[3px] w-4 rounded-full" style={{ background: s.color ?? FALLBACK[i] }} />
-              {s.label}
-            </span>
-          ))}
+        <div className="hidden flex-wrap items-center justify-end gap-1.5 sm:flex">
+          {card.plot_kind && (
+            <span className="rounded-md bg-dusk/10 px-2 py-0.5 font-mono text-[10.5px] text-dusk-600 ring-1 ring-inset ring-dusk/20 dark:text-dusk-300">{card.plot_kind}</span>
+          )}
+          {lg &&
+            params.map(([k, v]) => (
+              <span key={k} className="rounded-md bg-ink/[0.04] px-2 py-0.5 font-mono text-[10.5px] text-muted dark:bg-white/5">
+                {k}: {paramText(v)}
+              </span>
+            ))}
         </div>
       }
     >
-      <div className="flex h-full min-h-0 flex-col gap-3">
-        <div className="min-h-0 flex-1">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={card.data} margin={{ top: 14, right: 18, bottom: lg ? 14 : 0, left: lg ? 0 : -18 }}>
-              <CartesianGrid strokeDasharray="3 4" vertical={false} />
-              <XAxis dataKey="x" tickLine={false} axisLine={false}
-                label={lg ? { value: card.x_label, position: 'insideBottom', offset: -6 } : undefined} />
-              <YAxis tickLine={false} axisLine={false} width={44} />
-              {lg && (
-                <Tooltip
-                  cursor={{ stroke: 'rgba(224,64,40,0.35)', strokeDasharray: '3 3' }}
-                  contentStyle={{ background: 'rgb(var(--panel))', border: '1px solid var(--line)', borderRadius: 10, fontFamily: 'JetBrains Mono', fontSize: 12 }}
-                  labelFormatter={(v) => `n = ${v}`}
-                />
-              )}
-              {card.series.map((s, i) => (
-                <Line key={s.key} type="monotone" dataKey={s.key} name={s.label} stroke={s.color ?? FALLBACK[i]}
-                  strokeWidth={s.key === card.marker?.series_key || i === 1 ? 2.75 : 1.5}
-                  strokeDasharray={i === 2 ? '4 4' : undefined}
-                  dot={false} isAnimationActive animationDuration={900} />
-              ))}
-              {card.marker && markerY !== undefined && (
-                <ReferenceDot x={card.marker.x} y={markerY} r={lg ? 7 : 5} fill="#E04028" stroke="rgb(var(--panel))" strokeWidth={3}
-                  label={lg ? { value: card.marker.label, position: 'top', offset: 14, fill: '#E04028', fontSize: 12, fontFamily: 'JetBrains Mono' } : undefined} />
-              )}
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-        <p className={cn('indic text-ink/80', lg ? 'text-[14px]' : 'line-clamp-1 text-[12px]')}>{card.caption}</p>
+      <div className="h-full min-h-0">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={rows} margin={{ top: 8, right: 18, bottom: lg ? 18 : 0, left: lg ? 8 : -18 }}>
+            <CartesianGrid strokeDasharray="3 4" vertical={false} />
+            <XAxis
+              dataKey="x"
+              type="number"
+              domain={['dataMin', 'dataMax']}
+              tickLine={false}
+              axisLine={false}
+              label={lg ? { value: card.x_label, position: 'insideBottom', offset: -10, fontSize: 12 } : undefined}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={lg ? 56 : 40}
+              label={lg ? { value: card.y_label, angle: -90, position: 'insideLeft', offset: 4, fontSize: 12, style: { textAnchor: 'middle' } } : undefined}
+            />
+            {lg && (
+              <Tooltip
+                cursor={{ stroke: 'rgba(224,64,40,0.35)', strokeDasharray: '3 3' }}
+                contentStyle={{ background: 'rgb(var(--panel))', border: '1px solid var(--line)', borderRadius: 10, fontFamily: 'JetBrains Mono', fontSize: 12 }}
+                labelFormatter={(v) => `${card.x_label.split(' ')[0]} = ${v}`}
+              />
+            )}
+            <Legend
+              verticalAlign="top"
+              align="right"
+              height={lg ? 30 : 22}
+              iconType="plainline"
+              wrapperStyle={{ fontFamily: 'JetBrains Mono', fontSize: lg ? 12 : 10.5 }}
+            />
+            {card.series.map((s, i) => (
+              <Line
+                key={`${s.name}-${i}`}
+                type="monotone"
+                dataKey={`s${i}`}
+                name={pretty(s.name)}
+                stroke={PALETTE[i % PALETTE.length]}
+                strokeWidth={i === card.series.length - 1 ? 2.75 : 2}
+                dot={false}
+                connectNulls
+                isAnimationActive
+                animationDuration={900}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
       </div>
     </CardShell>
   );

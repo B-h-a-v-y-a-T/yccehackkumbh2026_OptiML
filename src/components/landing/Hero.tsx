@@ -46,31 +46,76 @@ function CyclingWord() {
   );
 }
 
+const TAG_A = 'Ask all day. ';
+const TAG_B = 'Learn all night.';
+
+/** Types the tagline once (the second sentence in tomato), then leaves a blinking caret. */
+function TypedTagline() {
+  const full = TAG_A + TAG_B;
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setN(full.length);
+      return;
+    }
+    let i = 0;
+    let id = 0;
+    const tick = () => {
+      i += 1;
+      setN(i);
+      if (i < full.length) {
+        // a beat after each full stop, slight human jitter otherwise
+        const ch = full[i - 1];
+        id = window.setTimeout(tick, ch === '.' ? 420 : 55 + Math.random() * 45);
+      }
+    };
+    id = window.setTimeout(tick, 650);
+    return () => window.clearTimeout(id);
+  }, [full]);
+
+  const a = full.slice(0, Math.min(n, TAG_A.length));
+  const b = n > TAG_A.length ? full.slice(TAG_A.length, n) : '';
+  const done = n >= full.length;
+  return (
+    <p className="relative font-serif text-[clamp(17px,min(1.6vw,2.6vh),24px)] italic leading-none text-oat" aria-label={full}>
+      {/* invisible full text reserves the width so nothing shifts while typing */}
+      <span aria-hidden className="invisible">{full}</span>
+      <span aria-hidden className="absolute inset-0 whitespace-pre">
+        {a}
+        <span className="text-tomato-400">{b}</span>
+        <span
+          className={`ml-[2px] inline-block h-[0.95em] w-[2px] translate-y-[0.12em] bg-tomato-400 ${done ? 'animate-[caret_1.05s_steps(1)_infinite]' : ''}`}
+        />
+      </span>
+    </p>
+  );
+}
+
 export function Hero({ onStart, onDemo }: Props) {
   const [clip, setClip] = useState(0);
   return (
     // Pulled up under the sticky navbar so the footage fills the whole first screen.
-    <section id="top" className="dark relative isolate -mt-[72px] flex min-h-[100svh] flex-col overflow-hidden text-oat">
+    <section id="top" className="dark relative isolate -mt-[72px] flex h-[100svh] min-h-[620px] flex-col overflow-hidden text-oat">
       <HeroVideo index={clip} onIndex={setClip} />
 
-      <div className="relative z-10 flex w-full flex-1 flex-col justify-center px-6 pb-24 pt-[120px] sm:px-10 lg:px-14 xl:px-16">
-        <motion.div {...rise(0)} className="flex items-center gap-3 text-[12.5px] font-medium uppercase tracking-[0.28em] text-oat/75">
+      <div className="relative z-10 flex min-h-0 w-full flex-1 flex-col justify-center px-6 pb-[clamp(0.5rem,2vh,1.5rem)] pt-[clamp(84px,12vh,120px)] sm:px-10 lg:px-14 xl:px-16">
+        <motion.div {...rise(0)} className="flex items-center gap-4">
           <span className="h-px w-10 bg-tomato" />
-          Sub-second vernacular voice STEM engine
+          <TypedTagline />
         </motion.div>
 
-        <h1 className="mt-7 max-w-5xl font-serif text-[clamp(2.9rem,5.9vw,6.25rem)] font-light leading-[1.02] tracking-[-0.025em]">
+        <h1 className="mt-[clamp(0.9rem,2.6vh,1.75rem)] max-w-5xl font-serif text-[clamp(2.5rem,min(5.9vw,8.4vh),6.25rem)] font-light leading-[1.02] tracking-[-0.025em]">
           <motion.span {...rise(0.08)} className="block text-oat">Ask STEM doubts in</motion.span>
           <motion.span {...rise(0.16)} className="block text-oat"><CyclingWord /></motion.span>
           <motion.span {...rise(0.24)} className="block whitespace-nowrap italic text-tomato-400">Interrupt mid‑sentence.</motion.span>
         </h1>
 
-        <motion.p {...rise(0.32)} className="mt-7 max-w-[40rem] text-[clamp(17px,1.35vw,21px)] leading-relaxed text-oat/80">
+        <motion.p {...rise(0.32)} className="mt-[clamp(0.9rem,2.6vh,1.75rem)] max-w-[40rem] text-[clamp(16px,min(1.35vw,2.3vh),21px)] leading-relaxed text-oat/80">
           A full-duplex voice tutor that listens while it speaks. Mix Hindi, Marathi or Tamil with English the way you
           actually talk — formulas, code and curves morph on screen in sync with every answer.
         </motion.p>
 
-        <motion.div {...rise(0.4)} className="mt-10 flex flex-wrap items-center gap-6">
+        <motion.div {...rise(0.4)} className="mt-[clamp(1.1rem,3.6vh,2.5rem)] flex flex-wrap items-center gap-6">
           <motion.button
             whileHover={{ y: -2 }}
             whileTap={{ scale: 0.97 }}
@@ -86,7 +131,7 @@ export function Hero({ onStart, onDemo }: Props) {
           </button>
         </motion.div>
 
-        <div className="mt-11 flex flex-wrap gap-3">
+        <div className="mt-[clamp(1rem,3.6vh,2.75rem)] flex flex-wrap gap-3">
           {METRICS.map((m, i) => (
             <motion.span
               key={m.k}
@@ -101,7 +146,7 @@ export function Hero({ onStart, onDemo }: Props) {
       </div>
 
       {/* story caption + scroll cue */}
-      <div className="relative z-10 flex w-full items-end justify-between gap-6 px-6 pb-10 sm:px-10 lg:px-14 xl:px-16">
+      <div className="relative z-10 flex w-full shrink-0 items-end justify-between gap-6 px-6 pb-[clamp(1.25rem,4vh,2.5rem)] sm:px-10 lg:px-14 xl:px-16">
         <motion.a
           href="#how"
           {...rise(0.7)}

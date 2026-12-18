@@ -4,7 +4,7 @@ import { VoiceOrb, VoiceRing, type OrbTheme, type VoiceOrbProps, type VoiceOrbTy
 export interface ListeningRingProps {
   size?: number;
   state?: VoiceOrbState;
-  /** `ring`/`mono` = VoiceRing; any other voice-ring orb type renders `VoiceOrb` (VaniSTEM light mode). */
+  /** `ring`/`mono` = VoiceRing; any other voice-ring orb type renders `VoiceOrb` (STEMina light mode). */
   type?: VoiceRingType | VoiceOrbType;
   stream?: MediaStream | null;
   analyser?: AnalyserNode | null;

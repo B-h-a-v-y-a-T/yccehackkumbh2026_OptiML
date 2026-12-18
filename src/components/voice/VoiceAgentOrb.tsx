@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { OrbTheme, VoiceOrbEmotion, VoiceOrbProps, VoiceOrbType, VoiceRingType } from 'voice-ring';
 import type { SpeakingSphereStyle, VoiceAgentMode } from '../../types/voice';
 import { ListeningRing } from './ListeningRing';
-import { SpeakingSphere } from './SpeakingSphere';
+import { SpeakingOrb } from './SpeakingOrb';
 
 export interface VoiceAgentOrbProps {
   /** Current voice agent state: 'listening' shows VoiceRing; 'speaking' shows SpeakingSphere */
@@ -16,7 +16,7 @@ export interface VoiceAgentOrbProps {
   listeningAnalyser?: AnalyserNode | null;
   /** Optional 0..1 level or getter for Listening state */
   listeningLevel?: number | (() => number);
-  /** Optional AnalyserNode for Speaking state (e.g. from TTS <audio> element or WebRTC) */
+  /** Unused by SpeakingOrb (level-driven); kept for API compatibility with the OptiML port. */
   speakingAnalyser?: AnalyserNode | null;
   /** Optional 0..1 level or getter for Speaking state */
   speakingLevel?: number | (() => number);
@@ -30,11 +30,11 @@ export interface VoiceAgentOrbProps {
   threshold?: number;
   /** Enable pointer hover membrane bend on ListeningRing while idle/processing */
   hoverBend?: boolean | number;
-  /** Customize SpeakingSphere shader appearance */
+  /** SpeakingSphere-only styling; unused by SpeakingOrb, kept for API compatibility. */
   sphereStyle?: Partial<SpeakingSphereStyle>;
   /** Pause both animations */
   paused?: boolean;
-  /** Ring theme / ink tint / emotion colours, and sphere appearance (VaniSTEM additions). */
+  /** Ring theme / ink tint / emotion colours, and sphere appearance (STEMina additions). */
   ringTheme?: OrbTheme;
   ringColor?: string;
   emotionColors?: VoiceOrbProps['emotionColors'];
@@ -46,7 +46,8 @@ export interface VoiceAgentOrbProps {
 /**
  * Unified Voice Agent orb that transitions smoothly between:
  * - Listening / Idle / Processing -> `VoiceRing` (libraries.dev/voice-ring)
- * - Speaking -> `SpeakingSphere` (Three.js GLSL 3D voice sphere)
+ * - Speaking -> `SpeakingOrb` (STEMina's Canvas 2D liquid-rim orb; the original
+ *   Three.js `SpeakingSphere` is kept in ./SpeakingSphere.tsx but no longer used)
  */
 export function VoiceAgentOrb({
   mode,
@@ -54,14 +55,12 @@ export function VoiceAgentOrb({
   listeningStream = null,
   listeningAnalyser = null,
   listeningLevel,
-  speakingAnalyser = null,
   speakingLevel,
   ringType = 'ring',
   emotion = null,
   sensitivity = 1.2,
   threshold = 0.015,
   hoverBend = true,
-  sphereStyle,
   paused = false,
   onLevel,
   ringTheme = 'auto',
@@ -133,16 +132,12 @@ export function VoiceAgentOrb({
           pointerEvents: isSpeaking ? 'auto' : 'none',
         }}
       >
-        <SpeakingSphere
+        <SpeakingOrb
           size={size}
           active={isSpeaking}
-          analyser={speakingAnalyser}
           level={speakingLevel}
-          sensitivity={sensitivity}
           emotion={emotion}
-          sphereStyle={sphereStyle}
           paused={paused || spherePaused}
-          onLevel={isSpeaking ? onLevel : undefined}
           appearance={sphereAppearance}
         />
       </div>

@@ -5,10 +5,14 @@
  * `ServerMessage`s into this reducer. UI components only read `SessionState`.
  *
  * Staleness rule: `state.turnId` only ever moves forward. A barge-in advances
- * it, and any turn-scoped render event (ui_morph, keyterms_update, bot-*)
- * carrying an older `turn_id` is dropped and logged.
+ * it, and any bot-* event carrying an older `turn_id` is dropped and logged.
+ *
+ * Person 2's stem_brain messages (keyterms_update, ui_morph, mode_update,
+ * lecture_notes) do NOT come through here: they go to `handleStemBrainMessage`
+ * in `useStemBrainEvents`, which applies Person 2's own turn_id rule and
+ * mirrors its outcome into this feed via the `stem_log` action.
  */
-import type { LanguageTag, ServerMessage, StemCard, VadState } from '../types/rtvi';
+import type { CoreServerMessage, LanguageTag, StemCard, VadState } from '../types/rtvi';
 
 export type OrbState = 'IDLE' | 'LISTENING' | 'SPEAKING' | 'BARGE_IN';
 export type ConnectionState = 'connecting' | 'live' | 'ended';
@@ -28,17 +32,13 @@ export interface CaptionState {
   tutor: { text: string; streaming: boolean } | null;
 }
 
-export interface SessionState {
+/** State owned by the reducer (telemetry, bot lifecycle, feed). */
+export interface CoreSessionState {
   connection: ConnectionState;
   orb: OrbState;
   vad: VadState;
   turnId: number;
   language: LanguageTag;
-  topic: string;
-  keyterms: string[];
-  card: StemCard | null;
-  /** Bumps on every accepted ui_morph so identical cards still re-animate. */
-  cardVersion: number;
   caption: CaptionState;
   feed: FeedEntry[];
   ttfaMs: number | null;
@@ -49,27 +49,34 @@ export interface SessionState {
   turnsCompleted: number;
 }
 
+/** What the UI reads: the reducer's state plus the stem_brain view from `useStemBrainEvents`. */
+export interface SessionState extends CoreSessionState {
+  topic: string;
+  keyterms: string[];
+  card: StemCard | null;
+  /** Bumps on every accepted ui_morph so identical cards still re-animate. */
+  cardVersion: number;
+}
+
 export type LocalAction =
   | { kind: 'barge_in_settle' }
   | { kind: 'connection'; value: ConnectionState }
   | { kind: 'reset' }
-  | { kind: 'sys_log'; text: string };
+  | { kind: 'sys_log'; text: string }
+  /** Outcome of a stem_brain message, reported by `useStemBrainEvents`. */
+  | { kind: 'stem_log'; turnId: number; text: string; dropped: boolean };
 
-export type SessionAction = { kind: 'server'; msg: ServerMessage } | LocalAction;
+export type SessionAction = { kind: 'server'; msg: CoreServerMessage } | LocalAction;
 
 const FEED_CAP = 120;
 let feedSeq = 0;
 
-export const initialSessionState: SessionState = {
+export const initialSessionState: CoreSessionState = {
   connection: 'live',
   orb: 'LISTENING',
   vad: 'IDLE',
   turnId: 0,
   language: 'hi-IN / en-IN',
-  topic: 'Waiting for a doubt…',
-  keyterms: [],
-  card: null,
-  cardVersion: 0,
   caption: { student: null, tutor: null },
   feed: [],
   ttfaMs: null,
@@ -92,11 +99,11 @@ function pushFeed(feed: FeedEntry[], entry: Omit<FeedEntry, 'id' | 'ts'>, replac
 }
 
 /** Turn-scoped events that must be ignored once the turn has been superseded. */
-function isTurnScoped(msg: ServerMessage): boolean {
+function isTurnScoped(msg: CoreServerMessage): boolean {
   return msg.type !== 'telemetry';
 }
 
-function applyServerMessage(state: SessionState, msg: ServerMessage): SessionState {
+function applyServerMessage(state: CoreSessionState, msg: CoreServerMessage): CoreSessionState {
   if (state.connection === 'ended') return state;
 
   // ── Staleness filter ──────────────────────────────────────────────────────
@@ -107,14 +114,14 @@ function applyServerMessage(state: SessionState, msg: ServerMessage): SessionSta
       feed: pushFeed(state.feed, {
         turnId: msg.turn_id,
         kind: 'drop',
-        text: `⊘ dropped stale ${msg.type}${msg.type === 'ui_morph' ? `:${msg.card.type}` : ''} (turn ${msg.turn_id} < ${state.turnId})`,
+        text: `⊘ dropped stale ${msg.type} (turn ${msg.turn_id} < ${state.turnId})`,
       }),
     };
   }
 
   switch (msg.type) {
     case 'telemetry': {
-      let s: SessionState = { ...state };
+      let s: CoreSessionState = { ...state };
 
       if (msg.vad === 'BARGE_IN') {
         // Barge-in supersedes the in-flight turn: advance turn_id immediately.
@@ -154,28 +161,6 @@ function applyServerMessage(state: SessionState, msg: ServerMessage): SessionSta
       return s;
     }
 
-    case 'keyterms_update':
-      return {
-        ...state,
-        turnId: Math.max(state.turnId, msg.turn_id),
-        topic: msg.topic,
-        keyterms: msg.keyterms,
-        feed: pushFeed(state.feed, {
-          turnId: msg.turn_id,
-          kind: 'sys',
-          text: `↻ keyterms_update "${msg.topic}" (${msg.keyterms.length} terms)`,
-        }),
-      };
-
-    case 'ui_morph':
-      return {
-        ...state,
-        turnId: Math.max(state.turnId, msg.turn_id),
-        card: msg.card,
-        cardVersion: state.cardVersion + 1,
-        feed: pushFeed(state.feed, { turnId: msg.turn_id, kind: 'sys', text: `◆ ui_morph → ${msg.card.type}` }),
-      };
-
     case 'bot-started-speaking':
       return {
         ...state,
@@ -205,7 +190,7 @@ function applyServerMessage(state: SessionState, msg: ServerMessage): SessionSta
   }
 }
 
-export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
+export function sessionReducer(state: CoreSessionState, action: SessionAction): CoreSessionState {
   switch (action.kind) {
     case 'server':
       return applyServerMessage(state, action.msg);
@@ -221,6 +206,19 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       };
     case 'sys_log':
       return { ...state, feed: pushFeed(state.feed, { turnId: state.turnId, kind: 'sys', text: action.text }) };
+    case 'stem_log':
+      if (state.connection === 'ended') return state;
+      return action.dropped
+        ? {
+            ...state,
+            staleDropped: state.staleDropped + 1,
+            feed: pushFeed(state.feed, { turnId: action.turnId, kind: 'drop', text: action.text }),
+          }
+        : {
+            ...state,
+            turnId: Math.max(state.turnId, action.turnId),
+            feed: pushFeed(state.feed, { turnId: action.turnId, kind: 'sys', text: action.text }),
+          };
     case 'reset':
       return {
         ...initialSessionState,

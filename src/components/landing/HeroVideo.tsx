@@ -5,7 +5,7 @@ import { Katex } from '../common/Katex';
 
 /**
  * Hero film: real footage of Indian students (Pexels, free licence, no attribution needed)
- * with VaniSTEM's conversation composited *into* each shot — student lines beside the mouth,
+ * with STEMina's conversation composited *into* each shot — student lines beside the mouth,
  * the tutor's replies coming off the laptop side. Swap `src`/`poster` for files in /public before launch.
  */
 const px = (id: number, file: string) => `https://videos.pexels.com/video-files/${id}/${file}`;
@@ -318,7 +318,7 @@ function Tutor({ text, delay = 0, lang = 'हिन्दी + Eng', children }:
         transition={{ duration: 0.7, delay, ease: EASE }}
       />
       <Label color="#FF9A85" dot="#E04028" delay={delay}>
-        Vani · {lang}
+        STEMina · {lang}
       </Label>
       {children}
       <p
@@ -428,7 +428,7 @@ function SceneText({ kind }: { kind: SceneKind }) {
           <At x={0.7} y={0.52} w={0.26}>
             <div className="relative pl-[1.1cqw]">
               <span aria-hidden className="absolute bottom-[0.2em] left-0 top-[0.2em] w-[2px] rounded-full bg-tomato" />
-              <Label color="#FF9A85" dot="#E04028" delay={0.2}>Vani · session summary</Label>
+              <Label color="#FF9A85" dot="#E04028" delay={0.2}>STEMina · session summary</Label>
               <div className="flex items-center gap-[0.9cqw]">
                 <svg viewBox="0 0 44 44" className="h-[2.6cqw] w-[2.6cqw] shrink-0" style={{ filter: 'drop-shadow(0 0 10px rgba(224,64,40,0.6))' }}>
                   <motion.circle cx="22" cy="22" r="20" fill="none" stroke="#E04028" strokeWidth="2.5" {...DRAW} transition={{ duration: 0.9, delay: 0.3, ease: EASE }} />
@@ -540,7 +540,7 @@ export function HeroVideoCaption({ index }: { index: number }) {
       <AnimatePresence mode="wait">
         <motion.div key={index} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.4 }}>
           <div className={`mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.22em] ${isTrouble(s.kind) ? 'text-white/55' : 'text-tomato-400'}`}>
-            {isTrouble(s.kind) ? 'Without VaniSTEM' : 'With VaniSTEM'}
+            {isTrouble(s.kind) ? 'Without STEMina' : 'With STEMina'}
           </div>
           <p className="font-serif text-[21px] leading-snug text-white/95">{s.caption}</p>
         </motion.div>
