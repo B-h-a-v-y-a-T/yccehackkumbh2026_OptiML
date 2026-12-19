@@ -97,12 +97,12 @@ SPEAKER_MODEL_PATH: Path = SPEAKER_MODEL_DIR / SPEAKER_MODEL_NAME
 SPEAKER_NUM_THREADS: int = _int("SPEAKER_NUM_THREADS", 1)
 # 0.40: browser-recorded enrollment vs WebRTC (Opus) live audio lowers same-speaker
 # scores; ERes2Net different-speaker scores sit well below this.
-VOICE_LOCK_THRESHOLD: float = _float("VOICE_LOCK_THRESHOLD", 0.45)  # cosine to the enrolled centroid
+VOICE_LOCK_THRESHOLD: float = _float("VOICE_LOCK_THRESHOLD", 0.40)  # cosine to the enrolled centroid
 VOICE_LOCK_SAMPLE_S: float = _float("VOICE_LOCK_SAMPLE_S", 1.0)  # voiced audio before the first window is scored
 VOICE_LOCK_WINDOW_S: float = _float("VOICE_LOCK_WINDOW_S", 1.5)  # audio per scored window (latest voiced audio)
 VOICE_LOCK_HOP_S: float = _float("VOICE_LOCK_HOP_S", 0.5)  # new voiced audio between windows
 VOICE_LOCK_MIN_VERIFY_S: float = _float("VOICE_LOCK_MIN_VERIFY_S", 0.55)
-VOICE_LOCK_RECENT_GRACE_S: float = _float("VOICE_LOCK_RECENT_GRACE_S", 6.0)
+VOICE_LOCK_RECENT_GRACE_S: float = _float("VOICE_LOCK_RECENT_GRACE_S", 3.0)
 VOICE_LOCK_WAIT_TIMEOUT_S: float = _float("VOICE_LOCK_WAIT_TIMEOUT_S", 0.8)
 # Strict (default): when My Voice Only is on, a turn that could not be scored
 # (timeout / embedder error) is BLOCKED instead of allowed. Fail-open let other

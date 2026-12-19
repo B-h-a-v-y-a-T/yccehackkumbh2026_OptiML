@@ -129,14 +129,28 @@ def test_short_utterance_after_recent_match_uses_grace():
     eng = enrolled_engine()
     assert eng.verify(voice(1.0, freq=220), now=100.0).allowed
     calls = eng.embedder.calls
-    r = eng.verify(voice(0.4, freq=440), now=105.0)  # "haan, aur?" 5 s later
+    r = eng.verify(voice(0.2, freq=440), now=102.0)  # too short to embed, right after the owner
     assert r.allowed and r.reason == "short_grace" and eng.embedder.calls == calls
+
+
+def test_scorable_short_bystander_blocked_even_right_after_owner():
+    eng = enrolled_engine()
+    assert eng.verify(voice(1.0, freq=220), now=100.0).allowed
+    r = eng.verify(voice(0.4, freq=440), now=101.0)  # someone else: "haan, aur?"
+    assert not r.allowed and r.reason == "speaker_mismatch"
 
 
 def test_short_utterance_without_recent_match_is_checked():
     eng = enrolled_engine()
     r = eng.verify(voice(0.4, freq=440), now=100.0)
     assert not r.allowed and r.reason == "speaker_mismatch"
+    r = eng.verify(voice(0.2, freq=440), now=100.0)
+    assert not r.allowed and r.reason == "unverified_short_blocked"  # strict: no free pass
+
+
+def test_too_short_allowed_when_not_strict(monkeypatch):
+    monkeypatch.setattr(config, "VOICE_LOCK_STRICT", False)
+    eng = enrolled_engine()
     r = eng.verify(voice(0.2, freq=440), now=100.0)
     assert r.allowed and r.reason == "too_short"
 
@@ -268,7 +282,7 @@ async def test_noise_alone_is_not_scored():
     feed_noise(col, 5.0, 0.0)
     assert not col._windows and eng.embedder.calls == 0
     res = await col.result_for_final()
-    assert res.allowed and res.reason == "too_short"
+    assert not res.allowed and res.reason == "unverified_short_blocked"
 
 
 async def test_collector_short_turn_scored_on_final():

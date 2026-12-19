@@ -279,11 +279,20 @@ class VoiceLockEngine:
             return VerificationResult(True, None, "all_voices_mode", duration)
         recently = self.last_verified_at > 0 and (now - self.last_verified_at) <= config.VOICE_LOCK_RECENT_GRACE_S
         if duration < config.VOICE_LOCK_MIN_VERIFY_S:
-            if recently:
+            if scored:
+                # A scorable short clip is always judged by its score (a little more
+                # leniently), never waved through just because the owner spoke recently.
+                thr = self.threshold - SHORT_THRESHOLD_DROP - (RECENT_THRESHOLD_DROP if recently else 0.0)
+            elif recently:
                 return VerificationResult(True, None, "short_grace", duration)
-            if duration < TOO_SHORT_S or not scored:
+            elif config.VOICE_LOCK_STRICT:
+                # No measurable voice at all: in strict mode that is not a pass
+                # (quiet / distant bystanders used to slip through as "too_short").
+                self.last_verified = False
+                self.blocked_count += 1
+                return VerificationResult(False, None, "unverified_short_blocked", duration)
+            else:
                 return VerificationResult(True, None, "too_short", duration)
-            thr = self.threshold - SHORT_THRESHOLD_DROP
         else:
             if not scored:
                 if config.VOICE_LOCK_STRICT:
@@ -327,9 +336,8 @@ class VoiceLockEngine:
         duration = len(samples) / float(sample_rate)
         if not self.is_active_lock:
             return VerificationResult(True, None, "all_voices_mode", round(duration, 3))
-        recently = self.last_verified_at > 0 and (now - self.last_verified_at) <= config.VOICE_LOCK_RECENT_GRACE_S
-        if duration < config.VOICE_LOCK_MIN_VERIFY_S and (recently or duration < TOO_SHORT_S):
-            return self.decide([], duration, now)  # grace / too short: no embedding needed
+        if duration < TOO_SHORT_S:
+            return self.decide([], duration, now)  # too short to embed: grace or strict block
         scored = self.score(samples, sample_rate)
         return self.decide([scored] if scored else [], duration, now)
 

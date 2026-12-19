@@ -19,7 +19,6 @@ import { CompanionCanvas } from './CompanionCanvas';
 import { TelemetryHUD } from './TelemetryHUD';
 import { SimulatorBar } from './SimulatorBar';
 import { KeytermRibbon } from './KeytermRibbon';
-import { TeachingModePills } from './TeachingModePills';
 import { LectureNotesDrawer } from './LectureNotesDrawer';
 import { VoiceLockPill } from './VoiceLockPill';
 import { VoiceLockSetup } from './VoiceLockSetup';
@@ -401,9 +400,6 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
           {live && <TerminatorModePill terminatorMode={live.terminatorMode} />}
-          <div className={live ? 'hidden 2xl:block' : 'hidden lg:block'}>
-            <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
-          </div>
           <AnimatePresence>
             {stem.state.notes && (
               <motion.button
