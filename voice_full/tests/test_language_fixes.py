@@ -97,11 +97,29 @@ def test_context_shaper_merges_trims_and_tags(session):
     )
     ContextShaper(session, max_messages=8).shape(ctx)
     users = [m for m in ctx.msgs if m["role"] == "user"]
-    assert len(ctx.msgs) == 3  # dangling consecutive user turns merged
+    assert len(ctx.msgs) == 3  # interrupted question superseded by the newest one
     assert "[Reply language" not in users[0]["content"]  # old tag removed
-    assert users[-1]["content"].startswith("Yeh bahut sensitive hai voice. मुझे integration समझाओ")
+    assert users[-1]["content"].startswith("मुझे integration समझाओ")
+    assert "sensitive" not in users[-1]["content"]
     assert users[-1]["content"].rstrip().endswith("Do not use any other Indian language.]")
     assert "Hindi" in users[-1]["content"]
+
+
+def test_context_shaper_merges_short_fragment_and_strips_tags_with_brackets(session):
+    from turn_controller import ContextShaper
+
+    session.detected_language = "en-IN"
+    ctx = FakeContext(
+        [
+            {"role": "user", "content": "Solve it\n[Reply language: English.]\n[Tutor mode: board \\left[ x \\right] done]"},
+            {"role": "assistant", "content": "Sure..."},
+            {"role": "user", "content": "Newton's second"},
+            {"role": "user", "content": "law with example"},
+        ]
+    )
+    ContextShaper(session, max_messages=8).shape(ctx)
+    assert ctx.msgs[0]["content"] == "Solve it"  # tags cut even when they contain "]"
+    assert ctx.msgs[-1]["content"].startswith("Newton's second law with example")
 
 
 def test_context_shaper_trim_never_starts_with_assistant(session):

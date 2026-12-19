@@ -102,12 +102,13 @@ def test_multiturn_topic_switching_and_dynamic_terms() -> None:
     assert len(t3["keyterms"]) <= MAX_KEYTERMS
     assert all(len(t) <= MAX_TERM_LENGTH for t in t3["keyterms"])
 
-    # Turn 4: Unseen topic from fresh manager (no active domain yet) -> general_stem
+    # Turn 4: probability from a fresh manager -> the mathematics (calculus) domain,
+    # with the novel CamelCase/term extraction still applied on top of the pack.
     fresh_km = KeytermManager()
     t4 = fresh_km.update_for_turn("BayesTheorem mein posterior probability aur likelihood kaise nikalte hain?")
     assert t4 is not None
     assert t4["changed"] is True
-    assert t4["topic"] == GENERAL_TOPIC
+    assert t4["topic"] == "calculus"
     assert "BayesTheorem" in t4["keyterms"]
     assert "posterior" in t4["keyterms"]
     assert len(t4["keyterms"]) <= MAX_KEYTERMS

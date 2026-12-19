@@ -78,6 +78,13 @@ export interface LiveVoiceInfo {
   applyRemediation: (payload: RemediationPayload, speakFirst: boolean) => boolean;
   /** Leave remediation mode (voice_full `clear_remediation`). */
   clearRemediation: () => void;
+  /**
+   * Auto-stop: while any reason is set (e.g. "app_tab" when the student leaves the Studio tab;
+   * "hidden" browser tabs are handled inside the hook) the tutor is put to sleep, its audio is
+   * silenced and the mic is off. Clearing the last reason re-opens the mic in privacy standby,
+   * so the student says "Edi" to continue.
+   */
+  setSuspended: (reason: string, on: boolean) => void;
   voiceLock: VoiceLockInfo;
 }
 

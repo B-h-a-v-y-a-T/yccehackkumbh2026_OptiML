@@ -42,8 +42,12 @@ const initialVoiceLock: VoiceLockView = {
 
 /** Backend origin. Empty = same origin (Vite dev server proxies /api → :7860). */
 const BOT_URL = ((import.meta.env.VITE_BOT_URL as string | undefined) ?? '').replace(/\/$/, '');
-/** Skip the "Edi" wake word on connect (the student already pressed Start). */
-const AUTO_WAKE = (import.meta.env.VITE_AUTO_WAKE as string | undefined) !== 'false';
+/**
+ * Skip the "Edi" wake word on connect. Off by default: the privacy gate stays
+ * closed (no answer, no cloud audio) until the student actually says "Edi".
+ * Set VITE_AUTO_WAKE=true to open it as soon as the Studio connects.
+ */
+const AUTO_WAKE = (import.meta.env.VITE_AUTO_WAKE as string | undefined) === 'true';
 
 const STEM_TYPES = new Set(['keyterms_update', 'ui_morph', 'mode_update', 'lecture_notes', 'guardrail_update']);
 
@@ -90,7 +94,7 @@ export function useVoiceSession(): VoiceSession {
   const [noiseFloorDb, setNoiseFloorDb] = useState(-52);
   const [micDevices, setMicDevices] = useState<MicDevice[]>([{ id: 'default', label: 'Default microphone' }]);
   const [selectedMicId, setSelectedMicId] = useState('default');
-  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'voiceLock'>>({
+  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'setSuspended' | 'voiceLock'>>({
     sessionState: 'DISCONNECTED',
     backendMode: 'cloud',
     cloudBytesSent: 0,
@@ -107,6 +111,9 @@ export function useVoiceSession(): VoiceSession {
   const vlAttachedRef = useRef(false); // server session holds it (wiped on disconnect)
   const vlWantLockRef = useRef(false);
   const micPausedRef = useRef(false);
+  /** Why the tutor is auto-stopped right now ("hidden" browser tab, "app_tab" away from Studio). */
+  const suspendReasonsRef = useRef<Set<string>>(new Set());
+  const micAllowed = () => !mutedRef.current && !micPausedRef.current && suspendReasonsRef.current.size === 0;
   const notifyRef = useRef<(text: string, tone?: 'info' | 'ok' | 'warn') => void>(() => undefined);
 
   /** Drop the client's handle on the voiceprint (server already erased it, or will). */
@@ -419,7 +426,7 @@ export function useVoiceSession(): VoiceSession {
           return;
         }
         micStreamRef.current = mic;
-        mic?.getAudioTracks().forEach((t) => (t.enabled = !mutedRef.current && !micPausedRef.current));
+        mic?.getAudioTracks().forEach((t) => (t.enabled = micAllowed()));
         void refreshDevices();
 
         const ctx = new AudioContext();
@@ -542,6 +549,45 @@ export function useVoiceSession(): VoiceSession {
     };
   }, []);
 
+  // ── auto-stop on tab switch ───────────────────────────────────────────────
+  // Leaving the tab (browser tab switch / minimise, or another Studio tab) stops the
+  // tutor at once: force_sleep cancels the in-flight LLM/TTS and closes the privacy
+  // gate, the bot audio is silenced and the mic is switched off. Coming back only
+  // re-opens the mic in standby: the tutor waits for "Edi" again.
+  const setSuspended = useCallback(
+    (reason: string, on: boolean) => {
+      const reasons = suspendReasonsRef.current;
+      const wasSuspended = reasons.size > 0;
+      if (on) reasons.add(reason);
+      else reasons.delete(reason);
+      const isSuspended = reasons.size > 0;
+      if (wasSuspended === isSuspended) return;
+      micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = micAllowed()));
+      if (isSuspended) {
+        setBotAudioMuted(true);
+        clientAction('force_sleep');
+        dispatch({ kind: 'sys_log', text: `⏸ tutor auto-stopped (${reason})` });
+      } else {
+        if (flushedTurnRef.current === null) setBotAudioMuted(false);
+        dispatch({ kind: 'sys_log', text: '▶ back on the Studio — say “Edi” to continue' });
+        if (pcRef.current) notify('Tutor stopped while you were away — say “Edi” to continue', 'info');
+      }
+    },
+    [clientAction, notify, setBotAudioMuted],
+  );
+
+  useEffect(() => {
+    const onVisibility = () => setSuspended('hidden', document.visibilityState === 'hidden');
+    const onPageHide = () => setSuspended('hidden', true);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    if (document.visibilityState === 'hidden') setSuspended('hidden', true);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [setSuspended]);
+
   // ── public API ────────────────────────────────────────────────────────────
   const ask = useCallback(
     (text: string) => {
@@ -559,7 +605,8 @@ export function useVoiceSession(): VoiceSession {
       toggleMute: () =>
         setMuted((m) => {
           const next = !m;
-          micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next && !micPausedRef.current));
+          mutedRef.current = next;
+          micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = micAllowed()));
           return next;
         }),
       endCall: () => {
@@ -647,7 +694,7 @@ export function useVoiceSession(): VoiceSession {
       },
       pauseCallMic: (paused) => {
         micPausedRef.current = paused;
-        micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !paused && !mutedRef.current));
+        micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = micAllowed()));
       },
     }),
     [clientAction, forgetVoiceprint, voiceLock],
@@ -668,8 +715,9 @@ export function useVoiceSession(): VoiceSession {
       applyRemediation: (payload, speakFirst) =>
         rtviSend('client-message', { t: 'apply_remediation', d: { payload, speak_first: speakFirst } }),
       clearRemediation: () => void clientAction('clear_remediation'),
+      setSuspended,
     }),
-    [clientAction, info, notify, rtviSend, voiceLockApi],
+    [clientAction, info, notify, rtviSend, setSuspended, voiceLockApi],
   );
 
   return {

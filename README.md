@@ -76,7 +76,7 @@ Frontend (`.env.local`, see `.env.example`):
 | `VITE_VOICE_MODE` | `live` | `demo` starts in the scripted mock |
 | `VITE_BOT_URL` | *(empty → proxy)* | Backend origin if UI and bot are hosted apart |
 | `BOT_PROXY_TARGET` | `http://localhost:7860` | Dev/preview proxy target |
-| `VITE_AUTO_WAKE` | `true` | `false` keeps the privacy gate closed until the student says "Edi" |
+| `VITE_AUTO_WAKE` | `false` | The tutor starts only when the student says "Edi"; `true` opens the privacy gate on connect |
 
 Backend: `voice_full/.env` (see `voice_full/.env.example` and `voice_full/config.py`).
 

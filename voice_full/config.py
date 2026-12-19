@@ -141,11 +141,15 @@ MAX_KEYTERMS: int = 50
 MAX_KEYTERM_CHARS: int = 64
 
 # ---------------------------------------------------------------- sidecar / reconnect
-SIDECAR_TIMEOUT_S: float = 3.0
 # Person 2 visual sidecar: Tier-2 LLM card for topics without a preset card.
 # One extra small LLM call on such turns; set SIDECAR_LLM_CARDS=false to save quota.
 SIDECAR_LLM_CARDS: bool = os.getenv("SIDECAR_LLM_CARDS", "true").strip().lower() in ("1", "true", "yes")
 SIDECAR_CARD_LLM_TIMEOUT_S: float = _float("SIDECAR_CARD_LLM_TIMEOUT_S", 7.5)
+# Outer guard on the whole sidecar. It MUST outlast the card LLM (plus its
+# deterministic fallback): at 3 s it killed every Tier-2 card, so the board kept
+# showing the previous question's explanation. The task is detached and is
+# cancelled on barge-in, so a longer budget never delays the voice.
+SIDECAR_TIMEOUT_S: float = _float("SIDECAR_TIMEOUT_S", SIDECAR_CARD_LLM_TIMEOUT_S + 1.5)
 RECONNECT_BASE_DELAY_S: float = 0.25
 RECONNECT_MAX_DELAY_S: float = 8.0
 RECONNECT_MAX_ATTEMPTS: int = 8

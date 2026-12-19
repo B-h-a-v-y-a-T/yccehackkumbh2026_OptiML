@@ -157,6 +157,57 @@ DOMAIN_PACKS: dict[str, list[str]] = {
         "condition number",
         "least squares",
     ],
+    # Mathematics beyond linear algebra. Without this domain every calculus
+    # question ("integration", "integral of x sin x") was general_stem, so a
+    # maths conversation had no topic to stay on and drifted to other subjects.
+    "calculus": [
+        "integration",
+        "integral",
+        "definite integral",
+        "indefinite integral",
+        "integration by parts",
+        "integration by substitution",
+        "partial fractions",
+        "antiderivative",
+        "constant of integration",
+        "area under the curve",
+        "derivative",
+        "differentiation",
+        "chain rule",
+        "product rule",
+        "quotient rule",
+        "power rule",
+        "implicit differentiation",
+        "partial derivative",
+        "second derivative",
+        "limit",
+        "L'Hopital's rule",
+        "continuity",
+        "differentiability",
+        "maxima and minima",
+        "critical point",
+        "inflection point",
+        "differential equation",
+        "Taylor series",
+        "Maclaurin series",
+        "convergence",
+        "logarithm",
+        "exponential function",
+        "natural log",
+        "trigonometric identity",
+        "sine",
+        "cosine",
+        "tangent",
+        "inverse trigonometric",
+        "fundamental theorem of calculus",
+        "Riemann sum",
+        "quadratic equation",
+        "polynomial",
+        "probability",
+        "Bayes' theorem",
+        "permutation",
+        "combination",
+    ],
     "physics": [
         "Newton's second law",
         "momentum",
@@ -426,12 +477,29 @@ _TOPIC_KEYWORDS: dict[str, set[str]] = {
         "basis", "span", "dot", "orthogonal", "orthonormal", "svd",
         "gaussian", "diagonalization", "jacobian", "hessian", "linear",
     },
+    "calculus": {
+        "calculus", "integration", "integrate", "integral", "integrals", "antiderivative",
+        "derivative", "derivatives", "differentiation", "differentiate", "differential",
+        "limit", "limits", "hopital", "continuity", "differentiability", "maxima", "minima",
+        "taylor", "maclaurin", "riemann", "logarithm", "log", "exponential", "trigonometry",
+        "trigonometric", "sin", "cos", "tan", "sec", "cosec", "cot", "polynomial",
+        "quadratic", "probability", "bayes", "permutation", "permutations", "combinations",
+        "maths", "math", "mathematics", "dx", "dy", "integrand", "parts", "substitution",
+        "pythagoras", "geometry", "triangle", "algebra", "statistics", "variance",
+        "progression", "arithmetic", "geometric", "binomial", "trigonometric",
+    },
     "physics": {
         "newton", "momentum", "impulse", "torque", "inertia", "centripetal", "shm",
         "harmonic", "amplitude", "frequency", "wavelength", "doppler", "thermodynamics",
         "entropy", "carnot", "coulomb", "gauss", "faraday", "lenz",
         "lorentz", "refraction", "snell", "diffraction", "photoelectric", "kinetic",
         "potential", "projectile", "friction", "physics",
+        "motion", "velocity", "acceleration", "speed", "displacement", "kinematics",
+        "gravity", "gravitation", "gravitational", "force", "forces", "mass", "weight",
+        "energy", "hooke", "spring", "pendulum", "oscillation", "oscillations", "wave", "waves",
+        "bernoulli", "archimedes", "buoyancy", "pressure", "fluid", "viscosity", "density",
+        "optics", "lens", "mirror", "magnet", "magnetism", "magnetic", "relativity",
+        "quantum", "nuclear", "radioactivity", "heat", "temperature", "thermal", "collision",
     },
     "os_networking": {
         "mutex", "semaphore", "deadlock", "starvation", "race", "context",
@@ -536,6 +604,10 @@ class KeytermManager:
         lower_text = transcript.lower()
         tokens: list[str] = []
         for tok in _RE_WORD.findall(lower_text):
+            # "newton's" / "hooke's" must match "newton" / "hooke".
+            if tok.endswith("'s"):
+                tok = tok[:-2]
+            tok = tok.strip("'")
             if len(tok) >= 2 and tok not in _STOPWORDS:
                 tokens.append(tok)
                 if "-" in tok:

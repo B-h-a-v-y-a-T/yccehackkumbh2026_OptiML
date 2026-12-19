@@ -6,9 +6,23 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from stem_brain.keyterms import KeytermManager
+from stem_brain.keyterms import GENERAL_TOPIC, KeytermManager
 from stem_brain.prompts import build_tutor_messages, detect_mode_command
-from stem_brain.visual_sidecar import VisualSidecar
+from stem_brain.visual_sidecar import (
+    VisualSidecar,
+    _wants_another_question,
+    _wants_easier_example,
+    _wants_example_only,
+)
+
+
+def wants_board_variant(transcript: str) -> bool:
+    """Student asks for a (new / easier / worked) example on the current board."""
+    return (
+        _wants_another_question(transcript)
+        or _wants_easier_example(transcript)
+        or _wants_example_only(transcript)
+    )
 
 EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -30,6 +44,8 @@ class StemBrainController:
         self.socratic: bool = False
         self.session_log: list[dict[str, Any]] = []
         self._active_sidecar_task: asyncio.Task[None] | None = None
+        # Last question that actually named a topic: context for vague follow-ups.
+        self.last_question: str | None = None
 
     def build_tutor_messages_for_turn(
         self,
@@ -98,8 +114,13 @@ class StemBrainController:
                     }
                 )
 
+        detected_topic = self.keyterm_manager.detect_topic(transcript)
+        topic_before = self.keyterm_manager.active_topic
         keyterm_update = self.keyterm_manager.update_for_turn(transcript)
         if keyterm_update is not None and turn_id == self.current_turn_id:
+            if keyterm_update["topic"] != active_topic:
+                # New subject: the old card must not be mutated or reused.
+                self.visual_sidecar.current_card = None
             active_topic = keyterm_update["topic"]
             await emit_callback(
                 {
@@ -112,13 +133,56 @@ class StemBrainController:
 
         await self._cancel_active_task()
 
+        # The board LLM sees no conversation, only this sentence. Redrawing from
+        # a message that names no topic let it invent one ("मी." / "Second mujhe
+        # samjha nahi" -> Newton's second law, SHM mid-calculus), and that board
+        # then dragged the voice along. So once the conversation has a topic, the
+        # board only changes when the student names a topic or asks for another /
+        # easier / worked example (which gets the previous question as context).
+        # Vague follow-ups and mis-heard fragments keep the current board; the
+        # voice LLM, which has the whole conversation, re-explains.
+        #
+        # With the card LLM available it makes that call itself (new question /
+        # follow-up / noise) from the conversation context, because keyword topic
+        # detection misses ordinary questions ("Newton's law of motion", "what is
+        # velocity") and then kept the PREVIOUS question's board. The keyword rule
+        # below is only the offline fallback.
+        vs = self.visual_sidecar
+        keep_board = (not vs.llm_available) and detected_topic == GENERAL_TOPIC and (
+            len(transcript.split()) < 2
+            or (
+                topic_before != GENERAL_TOPIC
+                and vs.current_card is not None
+                and not wants_board_variant(transcript)
+            )
+        )
+        if keep_board:
+            async def _noop() -> None:
+                return None
+
+            task = asyncio.create_task(_noop(), name=f"sidecar_turn_{turn_id}_skip")
+            self._active_sidecar_task = task
+            return task
+
+        if vs.llm_available:
+            # Context = the question the board currently answers.
+            vs.prior_question = vs.board_question or self.last_question
+        else:
+            # Offline: a follow-up with no topic of its own stays on the previous concept.
+            vs.prior_question = self.last_question if detected_topic == GENERAL_TOPIC else None
+        if detected_topic != GENERAL_TOPIC:
+            self.last_question = transcript
+
         async def _run_sidecar() -> None:
             try:
                 card = await self.visual_sidecar.generate_card(
                     transcript,
                     topic=active_topic,
                 )
+                if card is None:
+                    return  # nothing on-topic to draw: leave the board as it is
                 if turn_id == self.current_turn_id:
+                    self.visual_sidecar.card_topic = active_topic
                     self.session_log.append(
                         {
                             "turn_id": turn_id,

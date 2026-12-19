@@ -195,6 +195,12 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
   const [simOpen, setSimOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'studio' | 'test' | 'mastery'>('studio');
+  // Switching away from the Studio tab auto-stops the voice tutor (it waits for "Edi" on return).
+  const setLiveSuspended = live?.setSuspended;
+  useEffect(() => {
+    setLiveSuspended?.('app_tab', activeTab !== 'studio');
+  }, [activeTab, setLiveSuspended]);
+  useEffect(() => () => setLiveSuspended?.('app_tab', false), [setLiveSuspended]);
   const [activeRemediation, setActiveRemediation] = useState<RemediationPayload | null>(null);
   const [pendingLaunch, setPendingLaunch] = useState<{ mode: TestModeKind; topic: string | null; count?: number } | null>(null);
   /** Whether the live voice tutor has received the current remediation payload. */

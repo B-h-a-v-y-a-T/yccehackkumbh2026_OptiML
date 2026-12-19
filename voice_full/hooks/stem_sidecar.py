@@ -31,7 +31,7 @@ from typing import Any, Awaitable, Callable
 
 import config
 from core import events
-from stem_brain.controller import _NOTES_TRIGGERS, StemBrainController
+from stem_brain.controller import _NOTES_TRIGGERS, StemBrainController, wants_board_variant
 from stem_brain.keyterms import DOMAIN_PACKS, GENERAL_TOPIC, KeytermManager
 from stem_brain.pipecat_adapter import get_initial_keyterms
 from stem_brain.prompts import (
@@ -85,6 +85,23 @@ def get_system_prompt() -> str:
 def detect_topic(transcript: str) -> str | None:
     topic = KeytermManager().detect_topic(transcript)
     return None if topic == GENERAL_TOPIC else topic
+
+
+_FOLLOW_UP_RE = re.compile(
+    r"\b(another|again|easier|simpler|harder|example|this|that|it|its|same|above|previous|why|how come|"
+    r"more|continue|next|step|steps|solve|question|doubt|isme|iska|iske|isko|yeh|ye|woh|wo|phir|aur|"
+    r"dobara|kyun|kyon)\b",
+    re.IGNORECASE,
+)
+
+
+def is_follow_up(text: str) -> bool:
+    """A message that builds on the current answer/whiteboard rather than asking
+    something new: short, or carrying a follow-up cue ("another example", "why?")."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    return len(t.split()) <= 6 or bool(_FOLLOW_UP_RE.search(t))
 
 
 def wants_lecture_notes(text: str) -> bool:
@@ -222,23 +239,56 @@ class StemBrainBridge:
             parts.append(PERSONALITY_PROMPTS[c.personality])
         if c.socratic:
             parts.append(_SOCRATIC_HINT)
-        topic = c.keyterm_manager.active_topic
-        if topic and topic != GENERAL_TOPIC:
+        # Topic is judged on THIS message. keyterm_manager.active_topic is only
+        # updated by the async sidecar, which usually runs after the LLM has
+        # started, so it still names the previous question's topic: using it
+        # steered new questions back to the old subject.
+        prev_topic = c.keyterm_manager.active_topic
+        detected = c.keyterm_manager.detect_topic(user_text) if user_text else GENERAL_TOPIC
+        new_question = detected != GENERAL_TOPIC and detected != prev_topic
+        follow_up = not new_question and is_follow_up(user_text)
+        topic = detected if detected != GENERAL_TOPIC else (prev_topic if follow_up else GENERAL_TOPIC)
+        # Only a topic the CURRENT message names is mentioned: keyword detection
+        # misses many questions, and a remembered topic then pointed the voice at
+        # the previous subject. The voice LLM has the whole conversation anyway.
+        if detected != GENERAL_TOPIC:
             parts.append(f"Active topic: {topic.replace('_', ' ')}.")
+        if detected == GENERAL_TOPIC and 0 < len(user_text.split()) < 2 and not _FOLLOW_UP_RE.search(user_text):
+            parts.append(
+                "The student's message looks like a mis-heard fragment: do not start a new topic; "
+                "in one short sentence ask them to repeat their question (stay on the current topic)."
+            )
+        if new_question:
+            parts.append(
+                "This is a NEW question on a different topic: answer it directly and do not continue the previous topic."
+            )
         if wants_lecture_notes(user_text):
             parts.append("Lecture notes were just sent to the student's screen; confirm that in one short sentence.")
+        # The board steers the voice ONLY when the student asks to work on it
+        # (another / easier / worked example) and it belongs to this topic.
+        # A permanent "On student's whiteboard: ..." hint let one wrong card
+        # (Newton's law during a calculus lesson) pull the voice off topic.
         board = getattr(c.visual_sidecar, "current_card", None)
-        if isinstance(board, dict) and board.get("title"):
+        board_topic = getattr(c.visual_sidecar, "card_topic", None)
+        if (
+            follow_up
+            and wants_board_variant(user_text)
+            and isinstance(board, dict)
+            and board.get("title")
+            and board_topic in (None, topic)
+        ):
             solved = board.get("solved_example") if isinstance(board.get("solved_example"), dict) else None
             ex_hint = f" (Solved example: {solved['problem'][:120]})" if solved and solved.get("problem") else ""
             parts.append(f"On student's whiteboard: {board['title']}{ex_hint}.")
         parts.append(
-            "Classroom Professor: explain the concept clearly with a concrete solved example; "
-            "if the student asks for another question or an easier example, solve a fresh different problem "
+            "Answer ONLY the student's exact question, about exactly what they named. Add a short solved "
+            "example only when they ask for one or the question is a problem to solve; if they ask for "
+            "another question or an easier example, solve a fresh different problem on the SAME concept "
             "(with simpler everyday numbers if easier is requested)."
         )
         if self.remediation_rule:
             parts.append(self.remediation_rule)
+        parts.append("Answer exactly what the student's latest message asks; never switch to another subject on your own.")
         return f"[Tutor mode: {' '.join(parts)}]" if parts else ""
 
     # ------------------------------------------------------------ async sidecar

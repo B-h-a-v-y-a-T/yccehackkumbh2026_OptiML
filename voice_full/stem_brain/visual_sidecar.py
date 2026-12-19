@@ -97,6 +97,14 @@ _EASIER_CUES = (
     "simple words",
     "basic example",
     "beginner example",
+    "simpler manner",
+    "simple manner",
+    "simpler terms",
+    "simple terms",
+    "more simply",
+    "aasan",
+    "saral",
+    "sopya",
 )
 
 
@@ -509,6 +517,15 @@ class VisualSidecar:
         self.current_card: dict[str, Any] | None = None
         self.recent_problems: list[str] = []
         self.variant_index: int = 0
+        # Set by the controller for follow-ups that name no topic of their own.
+        self.prior_question: str | None = None
+        # Topic the board currently shows (set by the controller), so the voice is
+        # only ever pointed at a board that belongs to the conversation's topic.
+        self.card_topic: str | None = None
+        # The standalone question the board currently answers (reported by the card
+        # LLM), used as context for the next message.
+        self.board_question: str | None = None
+        self.last_skipped: bool = False
 
     def _remember(self, validated: dict[str, Any]) -> dict[str, Any]:
         self.current_card = validated
@@ -525,8 +542,12 @@ class VisualSidecar:
         self,
         transcript: str,
         topic: str = "general_stem",
-    ) -> dict[str, Any]:
-        """Generate or mutate a validated visual card without blocking voice."""
+    ) -> dict[str, Any] | None:
+        """Generate or mutate a validated visual card without blocking voice.
+
+        Returns None when nothing on-topic can be shown (the board is left as is
+        rather than filled with canned content that does not answer the student).
+        """
         # Tier 1m: Instant misconception interception presets (< 5 ms).
         misconception = self._try_misconception_preset(transcript)
         if misconception is not None:
@@ -545,16 +566,22 @@ class VisualSidecar:
                 raw_card = {**raw_card, "board_layout": "example_only"}
             return self._remember(validate_card(raw_card))
 
-        # Tier 1b: Instant preset fast-path (< 5 ms) for fresh topic entry (bypassed when
-        # the student specifically asks for another question or an easier example).
-        if not wants_variant:
+        # Tier 1b: canned preset cards fire on a bare keyword ("frequency" -> a sine
+        # wave, "priority queue" -> Dijkstra) whatever was actually asked. With the
+        # card LLM available every question is answered by it; presets are only for
+        # offline mode (and, via the fallback, when the LLM call fails).
+        if not wants_variant and not self.llm_available:
             preset = self._try_preset_fast_path(transcript)
             if preset is not None:
                 return _finalize(preset)
 
-        # Tier 2: Unseen-topic or classroom follow-up example generation via Sarvam + fallback.
+        # Tier 2: the card LLM answers this exact question (+ strict fallback).
         card = await self._tier2_unseen_topic(transcript, topic)
-        return _finalize(card)
+        return _finalize(card) if card is not None else None
+
+    @property
+    def llm_available(self) -> bool:
+        return not self.offline_mode and bool(os.getenv("SARVAM_API_KEY", "").strip())
 
     def _try_in_place_mutation(self, transcript: str) -> dict[str, Any] | None:
         if self.current_card is None:
@@ -610,13 +637,17 @@ class VisualSidecar:
                     amp = round(amp * factor, 3)
                 if "frequency" in text and factor != 1.0:
                     freq = round(freq * factor, 3)
+                if (amp, freq) == (float(params.get("amplitude", 1.0)), float(params.get("frequency", 1.0))):
+                    return None  # nothing to change: a new question, not a tweak of this plot
                 params["amplitude"] = amp
                 params["frequency"] = freq
                 card["params"] = params
                 card["series"] = _build_sine_series(amp, freq)
                 return card
 
-            if card["plot_kind"] == "bigo_comparison":
+            if card["plot_kind"] == "bigo_comparison" and any(
+                kw in text for kw in ("graph", "plot", "input", " n ", "size", "badhao", "kam")
+            ):
                 max_n = int(params.get("max_n", 16))
                 if "double" in text or "badhao" in text:
                     max_n = min(128, max_n * 2)
@@ -823,24 +854,59 @@ class VisualSidecar:
 
         return None
 
-    async def _tier2_unseen_topic(self, transcript: str, topic: str) -> dict[str, Any]:
+    async def _tier2_unseen_topic(self, transcript: str, topic: str) -> dict[str, Any] | None:
         if self.offline_mode:
             return self._deterministic_fallback_card(transcript, topic)
 
         api_key = os.getenv("SARVAM_API_KEY", "").strip()
         if api_key:
-            try:
-                llm_card = await asyncio.wait_for(
-                    asyncio.to_thread(self._call_sarvam_card_sync, api_key, transcript, topic),
-                    timeout=self.llm_timeout_s,
-                )
-                return validate_card(llm_card)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # [integration] log & fall back cleanly so board is never empty
-                _logger.warning("VisualSidecar Tier-2 LLM/validation failed (topic=%s, query=%r): %s", topic, transcript[:80], exc)
+            # One retry: a failed card used to leave the PREVIOUS question's board up.
+            for attempt in (1, 2):
+                try:
+                    llm_card = await asyncio.wait_for(
+                        asyncio.to_thread(self._call_sarvam_card_sync, api_key, transcript, topic),
+                        timeout=self.llm_timeout_s,
+                    )
+                    if isinstance(llm_card, dict) and llm_card.get("skip") is True:
+                        # The card LLM judged it not a question (noise / mis-hearing).
+                        self.last_skipped = True
+                        return None
+                    for_q = llm_card.get("for_question") if isinstance(llm_card, dict) else None
+                    card = validate_card(llm_card)
+                    self.board_question = (
+                        str(for_q).strip()[:300] if isinstance(for_q, str) and for_q.strip() else transcript
+                    )
+                    return card
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # [integration] log & fall back cleanly
+                    _logger.warning(
+                        "VisualSidecar Tier-2 LLM/validation failed (attempt %d, topic=%s, query=%r): %s",
+                        attempt, topic, transcript[:80], exc,
+                    )
 
-        return self._deterministic_fallback_card(transcript, topic)
+        # LLM failed twice: a card that names this exact concept, else a plain card
+        # titled with the question being discussed, so the board never keeps
+        # showing a different question than the one the voice is answering.
+        if not api_key:
+            return self._deterministic_fallback_card(transcript, topic)
+        card = self._try_preset_fast_path(transcript) or self._deterministic_fallback_card(transcript, topic, strict=True)
+        if card is not None:
+            self.board_question = transcript
+            return card
+        question = self.prior_question if self.prior_question and len(transcript.split()) < 8 else transcript
+        title = re.sub(r"[^\w\s\-'?]", " ", question).strip()
+        title = " ".join(title.split()[:8]) or "Your question"
+        self.board_question = question
+        return {
+            "card_type": "formula_card",
+            "title": title,
+            "latex": r"\text{" + re.sub(r"[{}\\$^_%&#~]", " ", title) + r"}",
+            "highlight_term": None,
+            "note": "Listen to the tutor's explanation; the detailed board could not be prepared this time.",
+            "concept_breakdown": "",
+            "solved_example": None,
+        }
 
     def _call_sarvam_card_sync(
         self,
@@ -867,7 +933,17 @@ class VisualSidecar:
             "- Wrap EVERY mathematical or chemical expression inside `$...$` in `steps`, `problem`, `answer`, `note`, and `concept_breakdown`.\n"
             "- ALWAYS include a clear `concept_breakdown` and a COMPLETE, concrete step-by-step `solved_example` (`problem`, 3-6 `steps`, `answer`). NEVER write placeholder steps like 'Simplify to obtain the final numeric value'.\n"
             "- If asked for another question or an easier example, solve a brand-new problem.\n"
-            "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'."
+            "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'.\n"
+            "- ALWAYS include \"for_question\": the complete standalone question this card answers "
+            "(resolve follow-ups like 'samajh nahi aaya' into the actual question, e.g. 'Explain integration in simpler words').\n"
+            "CONVERSATION RULES (you are given the previous question and the current whiteboard):\n"
+            "- If the student's message is a NEW question (names a concept, even briefly like 'Dijkstra.' or 'What is velocity'), "
+            "make the card for THAT question only; ignore the previous topic.\n"
+            "- If it is a follow-up about the previous question (did not understand, explain again, simpler, why, another or "
+            "easier example, 'iska example do'), make the card on the SAME concept as the previous question, adapted as asked.\n"
+            "- If it is not a question at all (noise, a single unclear word, 'okay', 'hmm', a mis-heard fragment), return exactly "
+            "{\"skip\": true}.\n"
+            "- NEVER invent a topic the student did not ask about."
         )
         wants_another = _wants_another_question(transcript)
         wants_easier = _wants_easier_example(transcript)
@@ -884,8 +960,18 @@ class VisualSidecar:
                 f"Student wants easier example: {'YES (use super-simple beginner numbers)' if wants_easier else 'no'}\n"
                 f"Student query: {transcript}"
             )
+        elif self.prior_question:
+            prior_title = (self.current_card or {}).get("title") or "none"
+            user_msg = (
+                f"Previous question: {self.prior_question}\n"
+                f"Current whiteboard title: {prior_title}\n"
+                "Decide whether the message below is a NEW question, a follow-up on the previous question, "
+                "or not a question (skip), per the CONVERSATION RULES. If it is a follow-up, stay on the SAME "
+                "concept; do NOT switch to another subject.\n"
+                f"Student message: {transcript}"
+            )
         else:
-            user_msg = f"Student query: {transcript}\nDomain hint: {topic}"
+            user_msg = f"Student message: {transcript}\n(First question of the conversation.)"
         payload = json.dumps(
             {
                 "model": model,
@@ -914,7 +1000,9 @@ class VisualSidecar:
         sanitized = _sanitize_raw_json_latex(content)
         return json.loads(sanitized)
 
-    def _deterministic_fallback_card(self, transcript: str, topic: str) -> dict[str, Any]:
+    def _deterministic_fallback_card(self, transcript: str, topic: str, strict: bool = False) -> dict[str, Any] | None:
+        """Offline cards. strict=True (the online LLM failed): only cards matching a
+        concept named in the transcript; topic-wide / placeholder cards -> None."""
         lower = transcript.lower()
         if "bayes" in lower:
             return {
@@ -960,10 +1048,10 @@ class VisualSidecar:
         if any(k in lower for k in ("chatelier", "equilibrium", "haber")):
             return self._offline_classroom_variants("chemistry", _wants_easier_example(lower))[1]
 
-        if any(k in lower for k in ("ph ", " ph", "hcl", "naoh", "pka", "buffer", "molarity")) or topic == "chemistry":
+        if any(k in lower for k in ("ph ", " ph", "hcl", "naoh", "pka", "buffer", "molarity")) or (topic == "chemistry" and not strict):
             return self._offline_classroom_variants("chemistry", _wants_easier_example(lower))[0]
 
-        if any(k in lower for k in ("mitosis", "meiosis", "photosynthesis", "mendel", "monohybrid", "punnett", "dna", "transcription")) or topic == "biology":
+        if any(k in lower for k in ("mitosis", "meiosis", "photosynthesis", "mendel", "monohybrid", "punnett", "dna", "transcription")) or (topic == "biology" and not strict):
             for v in self._offline_classroom_variants("biology", _wants_easier_example(lower)):
                 if ("mitosis" in lower or "meiosis" in lower) and "mitosis" in v["title"].lower():
                     return v
@@ -973,13 +1061,22 @@ class VisualSidecar:
                     return v
             return self._offline_classroom_variants("biology", _wants_easier_example(lower))[0]
 
-        # Classroom follow-up / example-only rotation when offline or LLM timed out.
+        if strict:
+            return None
+        # Classroom follow-up / example-only rotation when offline.
         if _wants_another_question(lower) or _wants_easier_example(lower) or _wants_example_only(lower):
             variants = self._offline_classroom_variants(topic, _wants_easier_example(lower))
             if variants:
                 pick = variants[self.variant_index % len(variants)]
                 self.variant_index += 1
                 return pick
+
+        # A follow-up with no topic of its own keeps the current board rather than
+        # a placeholder card titled with the student's sentence.
+        if self.prior_question and self.current_card is not None:
+            return copy.deepcopy(self.current_card)
+        if topic == "calculus":
+            return self._offline_classroom_variants(topic, False)[0]
 
         clean_title = re.sub(r"[^A-Za-z0-9\s\-']", " ", transcript).strip()
         short_title = " ".join(clean_title.split()[:6]) or f"{topic.replace('_', ' ').title()} Concept"
@@ -1082,7 +1179,28 @@ class VisualSidecar:
                     },
                 },
             ]
-        if topic in ("calculus", "physics"):
+        if topic == "physics":
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "Newton's Second Law of Motion",
+                    "latex": r"\vec{F}_{\text{net}} = m\vec{a}",
+                    "highlight_term": r"m\vec{a}",
+                    "note": "Net force equals mass times acceleration.",
+                    "concept_breakdown": "A bigger net force gives a bigger acceleration; a heavier body accelerates less for the same force.",
+                    "solved_example": {
+                        "problem": "A net force of $10\\text{ N}$ acts on a $2\\text{ kg}$ block. Find its acceleration.",
+                        "steps": [
+                            "Write the law: $F_{\\text{net}} = m a$.",
+                            "Rearrange for acceleration: $a = \\frac{F_{\\text{net}}}{m}$.",
+                            "Substitute: $a = \\frac{10}{2} = 5$.",
+                        ],
+                        "answer": "$a = 5\\text{ m/s}^2$.",
+                        "difficulty": "easy",
+                    },
+                },
+            ]
+        if topic == "calculus":  # (was shared with physics: physics questions got an integration card)
             return [
                 {
                     "card_type": "formula_card",
