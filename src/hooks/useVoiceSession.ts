@@ -205,6 +205,9 @@ export function useVoiceSession(): VoiceSession {
         backendMode: ev.mode ?? i.backendMode,
         cloudBytesSent: ev.cloud_audio_bytes_sent ?? i.cloudBytesSent,
         activeKeytermCount: ev.active_keyterm_count ?? i.activeKeytermCount,
+        noiseProfile: ev.noise_profile ?? i.noiseProfile,
+        ambientNoiseDbfs: ev.ambient_noise_dbfs !== undefined ? ev.ambient_noise_dbfs : i.ambientNoiseDbfs,
+        noiseSuppressedPct: ev.noise_suppressed_pct ?? i.noiseSuppressedPct,
         error: ev.error ? `${ev.error}` : i.error,
       }));
 

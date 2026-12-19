@@ -208,8 +208,8 @@ export function VoiceTestView({
     // warm Sarvam audio for this question and the next one
     prefetch([parts.question, ...parts.options]);
     if (settingsRef.current.handsFree) {
-      // browser recognition can listen while we read (speaking over us = barge-in)
-      if (engine.sttTier === 'browser') startListening();
+      // both recognition tiers listen while we read (speaking over us = barge-in)
+      if (engine.sttTier !== 'none') startListening();
       void readQuestionAndOptions();
     } else {
       setPhase('LISTENING');
@@ -446,7 +446,7 @@ export function VoiceTestView({
     const next = !settings.handsFree;
     onSettingsChange({ ...settings, handsFree: next });
     if (next) {
-      if (engine.sttTier === 'browser') startListening();
+      if (engine.sttTier !== 'none') startListening();
       if (phaseRef.current === 'LISTENING' || phaseRef.current === 'IDLE') void readQuestionAndOptions();
     } else {
       stopSpeaking();
@@ -672,7 +672,7 @@ export function VoiceTestView({
           </motion.button>
         </div>
         <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">
-          {engine.listening ? (engine.sttTier === 'sarvam' ? 'Recording… tap to finish' : 'Listening… just say your answer') : 'Tap to speak answer'} <span className="normal-case tracking-normal">· Space</span>
+          {engine.listening ? 'Listening… just say your answer' : 'Tap to speak answer'} <span className="normal-case tracking-normal">· Space</span>
         </p>
         <div className="flex flex-wrap justify-center gap-1.5 text-[11.5px] text-muted">
           <span>Try saying:</span>

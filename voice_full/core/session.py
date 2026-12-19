@@ -75,6 +75,10 @@ class VoiceSession:
     terminator_commit_in_flight: bool = False
     last_stt_language: str | None = None
     vad_speaking: bool = False  # live physical VAD state (separate from turn-level _user_speaking)
+    vad_started_at: float = 0.0  # monotonic time of the latest VAD speech start
+    last_bye_hint_at: float = 0.0  # local spotter heard "bye" (see TranscriptGuard wake-only)
+    # Background-noise suppressor (Person 4): live profile / noise-floor stats for the HUD.
+    noise_stats: dict[str, Any] = field(default_factory=dict)
 
     # --- turn fencing (private) ---
     _turn_id: int = 0
@@ -189,6 +193,7 @@ class VoiceSession:
             ),
             terminator_warning=self.terminator_warning if self.terminator_turn_open else False,
         )
+        fields.update(self.noise_stats)
         fields.update(extra)
         return events.telemetry_event(**fields)
 
@@ -204,6 +209,8 @@ class VoiceSession:
     # ------------------------------------------------------------- turn fencing
     def set_vad_speaking(self, speaking: bool) -> None:
         """Track physical VAD state separately from turn-level _user_speaking."""
+        if speaking and not self.vad_speaking:
+            self.vad_started_at = time.monotonic()
         self.vad_speaking = speaking
         if self.terminator_mode and not self._bot_speaking:
             self.vad_state = events.VAD_SPEAKING if speaking else events.VAD_IDLE

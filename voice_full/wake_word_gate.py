@@ -8,6 +8,7 @@ audio byte reaches Sarvam until "Edi" is heard locally.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from loguru import logger
@@ -40,10 +41,20 @@ def parse_client_action(msg_type: str | None, data: Any) -> str | None:
 
 
 class PrivacyWakeWordGate(FrameProcessor):
-    def __init__(self, session: VoiceSession, spotter: KeywordSpotter | None, **kwargs):
+    def __init__(
+        self,
+        session: VoiceSession,
+        spotter: KeywordSpotter | None,
+        command_spotter: Any = None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.session = session
         self.engine = WakeEngine(session, spotter)
+        # Local "Done" / "Bye Edi" spotter for the ACTIVE session (core.command_spotter).
+        self.command_spotter = command_spotter
+        self._done_confirm_task: asyncio.Task | None = None
+        self._sleep_confirm_task: asyncio.Task | None = None
         self._wake_pcm, self._sleep_pcm = load_earcons()
         self._idle_task: asyncio.Task | None = None
         self.on_set_mode = None  # optional async callback(mode: str)
@@ -60,6 +71,12 @@ class PrivacyWakeWordGate(FrameProcessor):
         await self.session.emit_telemetry()
 
     async def _stop(self) -> None:
+        if self._done_confirm_task is not None:
+            await self.cancel_task(self._done_confirm_task)
+            self._done_confirm_task = None
+        if self._sleep_confirm_task is not None:
+            await self.cancel_task(self._sleep_confirm_task)
+            self._sleep_confirm_task = None
         if self._idle_task is not None:
             await self.cancel_task(self._idle_task)
             self._idle_task = None
@@ -108,16 +125,103 @@ class PrivacyWakeWordGate(FrameProcessor):
             and frame.sample_rate == config.SAMPLE_RATE
             and frame.num_channels == 1
         )
+        spot_cmds = (
+            res.forward
+            and self.command_spotter is not None
+            and frame.sample_rate == config.SAMPLE_RATE
+            and frame.num_channels == 1
+        )
         for chunk in res.forward:
+            samples = pcm16_to_float32(chunk) if (lock_on or spot_cmds) else None
             if lock_on:
-                samples = pcm16_to_float32(chunk)
                 self.session.voice_collector.feed(samples, rms(samples))
+            if spot_cmds:
+                cmd = self.command_spotter.accept(samples)
+                if cmd is not None:
+                    await self._on_local_command(cmd)
+                    if self.session.session_state != events.ACTIVE_SESSION:
+                        return  # slept: nothing more goes to the cloud
             if chunk is frame.audio:
                 await self.push_frame(frame)
             else:
                 await self.push_frame(
                     InputAudioRawFrame(audio=chunk, sample_rate=frame.sample_rate, num_channels=frame.num_channels)
                 )
+
+    # ------------------------------------------------------------------ local commands
+    async def _on_local_command(self, cmd: str) -> None:
+        if cmd == "BYE_HINT":
+            self.session.last_bye_hint_at = time.monotonic()
+            return
+        if cmd == "SLEEP":
+            if self._sleep_confirm_task is None or self._sleep_confirm_task.done():
+                self._sleep_confirm_task = self.create_task(
+                    self._confirm_spoken_sleep(time.monotonic()), name="edi-sleep-confirm"
+                )
+            return
+        if cmd != "DONE" or not self.session.terminator_mode or self.session.bot_speaking:
+            return
+        has_words = self.session.terminator_draft.has_content() or bool((self.session.partial_transcript or "").strip())
+        if not has_words:
+            logger.info("local 'Done' ignored: nothing in the draft yet")
+            return
+        if self._done_confirm_task is not None and not self._done_confirm_task.done():
+            return
+        self._done_confirm_task = self.create_task(self._confirm_spoken_done(), name="edi-done-confirm")
+
+    async def _wait_for_silence(self, max_speech_s: float = 2.0) -> bool:
+        """True once VAD stays quiet CMD_DONE_SILENCE_S after the command; False if
+        the student keeps talking (the word was inside a longer sentence)."""
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        quiet_since: float | None = None
+        went_quiet = False
+        while True:
+            await asyncio.sleep(0.05)
+            now = loop.time()
+            if self.session.session_state != events.ACTIVE_SESSION:
+                return False
+            if self.session.vad_speaking:
+                if went_quiet or now - start > max_speech_s:
+                    return False
+                quiet_since = None
+                continue
+            went_quiet = True
+            quiet_since = quiet_since or now
+            if now - quiet_since >= config.CMD_DONE_SILENCE_S:
+                return True
+
+    async def _confirm_spoken_sleep(self, hit_at: float) -> None:
+        try:
+            # Standalone and short: "Bye Edi", not "... divide it by eighty".
+            speech_len = hit_at - self.session.vad_started_at if self.session.vad_started_at else 0.0
+            if not await self._wait_for_silence():
+                logger.info("local 'Bye Edi' ignored: speech continued")
+                return
+            if speech_len > 2.2:
+                logger.info(f"local 'Bye Edi' ignored: inside a longer utterance ({speech_len:.1f}s)")
+                return
+            logger.info("sleep intent (local spotter): 'Bye Edi'")
+            await self.go_to_sleep(reason="sleep_intent")
+        finally:
+            if self._sleep_confirm_task is asyncio.current_task():
+                self._sleep_confirm_task = None
+
+    async def _confirm_spoken_done(self) -> None:
+        """Commit only if the student stops right after "Done" (it ended the sentence)."""
+        from turn_controller import TerminatorCommitSignalFrame
+
+        try:
+            if not await self._wait_for_silence():
+                logger.info("local 'Done' cancelled: student kept talking")
+                return
+            if not self.session.terminator_mode:
+                return
+            logger.info("local 'Done' confirmed: committing the draft")
+            await self.push_frame(TerminatorCommitSignalFrame(reason="spoken_done"), FrameDirection.DOWNSTREAM)
+        finally:
+            if self._done_confirm_task is asyncio.current_task():
+                self._done_confirm_task = None
 
     # ------------------------------------------------------------------ transitions
     async def _on_wake(self, keyword: str) -> None:
@@ -134,6 +238,8 @@ class PrivacyWakeWordGate(FrameProcessor):
     async def go_to_sleep(self, reason: str) -> None:
         if not self.engine.sleep(reason=reason):
             return
+        if self.command_spotter is not None:
+            self.command_spotter.reset()
         await self.broadcast_interruption()  # cancels in-flight LLM / TTS
         await self.session.play_audio(self._sleep_pcm)
         await self.session.emit_telemetry(wake_event=f"SLEEP_{reason.upper()}")

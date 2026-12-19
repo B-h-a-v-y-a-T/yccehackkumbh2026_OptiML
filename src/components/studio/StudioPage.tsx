@@ -35,7 +35,8 @@ interface Props {
 
 /** Orb canvas needs a pixel size: fit it into the strip under the board (≈ ¼ of the screen). */
 function useOrbSize() {
-  const pick = () => Math.round(Math.max(110, Math.min(230, window.innerHeight * 0.28 - 92)));
+  // Compact band under the whiteboard: the board takes all remaining height.
+  const pick = () => Math.round(Math.max(64, Math.min(120, window.innerHeight * 0.11)));
   const [size, setSize] = useState(pick);
   useEffect(() => {
     const on = () => setSize(pick());
@@ -380,7 +381,9 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
           {live && <TerminatorModePill terminatorMode={live.terminatorMode} />}
-          <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
+          <div className={live ? 'hidden 2xl:block' : undefined}>
+            <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
+          </div>
           <AnimatePresence>
             {stem.state.notes && (
               <motion.button
@@ -405,7 +408,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
             aria-expanded={hudOpen}
             className="inline-flex items-center gap-2 rounded-full border bg-panel px-3.5 py-2 font-mono text-[11px] uppercase tracking-[0.14em] shadow-card transition hover:border-dusk/40"
           >
-            <Activity size={13} className="text-dusk" /> Telemetry
+            <Activity size={13} className="text-dusk" /> <span className={live ? 'hidden 2xl:inline' : undefined}>Telemetry</span>
           </button>
         </div>
       </header>
@@ -506,7 +509,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           </AnimatePresence>
 
           {/* ── Whiteboard (~¾ of the screen) ── */}
-          <div className={cn('shrink-0', activeRemediation ? 'h-[66vh]' : 'h-[72vh]')}>
+          <div className="min-h-0 flex-1">
             <CompanionCanvas
               card={state.card}
               cardVersion={state.cardVersion}
@@ -527,7 +530,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           {live && <TerminatorModeBanner terminatorMode={live.terminatorMode} />}
 
           {/* ── Voice orb, centred below the board ── */}
-          <div className="relative flex min-h-0 flex-1 items-center justify-center">
+          <div className="relative flex shrink-0 items-center justify-center py-1.5" style={{ height: orbSize + 12 }}>
             <button
               type="button"
               onClick={controls.toggleMute}

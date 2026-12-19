@@ -66,6 +66,16 @@ POST_WAKE_SPEECH_RMS: float = _float("POST_WAKE_SPEECH_RMS", 0.01)
 IDLE_SLEEP_SECONDS: float = _float("IDLE_SLEEP_SECONDS", 60.0)
 EARCON_DIR: Path = ROOT / "assets"
 
+# Local command spotter (sherpa-onnx, same model as the wake word) for the ACTIVE
+# session: "Done" (Terminator commit) and "Bye Edi" (sleep), independent of how
+# the cloud STT happens to spell them.
+CMD_KWS_ENABLED: bool = _bool("CMD_KWS_ENABLED", True)
+CMD_KWS_SCORE: float = _float("CMD_KWS_SCORE", 1.5)
+CMD_KWS_THRESHOLD: float = _float("CMD_KWS_THRESHOLD", 0.25)
+# A spotted "Done" commits only if the student then stays quiet this long
+# (so "done" in the middle of a sentence never sends early).
+CMD_DONE_SILENCE_S: float = _float("CMD_DONE_SILENCE_S", 0.3)
+
 SLEEP_PHRASES: tuple[str, ...] = (
     "bye edi",
     "bye bye edi",
@@ -87,13 +97,17 @@ SPEAKER_MODEL_PATH: Path = SPEAKER_MODEL_DIR / SPEAKER_MODEL_NAME
 SPEAKER_NUM_THREADS: int = _int("SPEAKER_NUM_THREADS", 1)
 # 0.40: browser-recorded enrollment vs WebRTC (Opus) live audio lowers same-speaker
 # scores; ERes2Net different-speaker scores sit well below this.
-VOICE_LOCK_THRESHOLD: float = _float("VOICE_LOCK_THRESHOLD", 0.40)  # cosine to the enrolled centroid
+VOICE_LOCK_THRESHOLD: float = _float("VOICE_LOCK_THRESHOLD", 0.45)  # cosine to the enrolled centroid
 VOICE_LOCK_SAMPLE_S: float = _float("VOICE_LOCK_SAMPLE_S", 1.0)  # voiced audio before the first window is scored
 VOICE_LOCK_WINDOW_S: float = _float("VOICE_LOCK_WINDOW_S", 1.5)  # audio per scored window (latest voiced audio)
 VOICE_LOCK_HOP_S: float = _float("VOICE_LOCK_HOP_S", 0.5)  # new voiced audio between windows
 VOICE_LOCK_MIN_VERIFY_S: float = _float("VOICE_LOCK_MIN_VERIFY_S", 0.55)
-VOICE_LOCK_RECENT_GRACE_S: float = _float("VOICE_LOCK_RECENT_GRACE_S", 15.0)
-VOICE_LOCK_WAIT_TIMEOUT_S: float = _float("VOICE_LOCK_WAIT_TIMEOUT_S", 0.25)
+VOICE_LOCK_RECENT_GRACE_S: float = _float("VOICE_LOCK_RECENT_GRACE_S", 6.0)
+VOICE_LOCK_WAIT_TIMEOUT_S: float = _float("VOICE_LOCK_WAIT_TIMEOUT_S", 0.8)
+# Strict (default): when My Voice Only is on, a turn that could not be scored
+# (timeout / embedder error) is BLOCKED instead of allowed. Fail-open let other
+# people's voices through whenever scoring lagged.
+VOICE_LOCK_STRICT: bool = _bool("VOICE_LOCK_STRICT", True)
 VOICE_LOCK_ENROLL_MIN_RMS: float = _float("VOICE_LOCK_ENROLL_MIN_RMS", 0.008)
 VOICE_LOCK_SPEECH_RMS: float = _float("VOICE_LOCK_SPEECH_RMS", 0.01)  # absolute floor for "voiced"
 VOICE_LOCK_NOISE_RATIO: float = _float("VOICE_LOCK_NOISE_RATIO", 2.5)  # voiced = this x the tracked noise floor
@@ -108,6 +122,9 @@ VOICEPRINT_TTL_S: float = _float("VOICEPRINT_TTL_S", 1800.0)  # unattached token
 # ---------------------------------------------------------------- turn taking / VAD
 # manual = local Silero VAD marks speech start/end for Sarvam (fast, default).
 # vad    = Sarvam server-side VAD decides turns (measured 2 s start / 5 s end lag).
+# Delay (ms) applied to audio sent to Sarvam under manual endpointing so the
+# speech_start marker always arrives before the first syllable (see sarvam_stt_live).
+STT_PREROLL_MS: int = _int("STT_PREROLL_MS", 450)
 STT_ENDPOINTING: str = os.getenv("STT_ENDPOINTING", "manual").strip().lower()
 NOISY_HALL_MIN_WORDS_MODE: bool = _bool("NOISY_HALL_MIN_WORDS_MODE", False)
 TURN_STOP_TIMEOUT_S: float = _float("TURN_STOP_TIMEOUT_S", 0.3)  # resume window after VAD stop
@@ -117,6 +134,14 @@ VAD_THRESHOLD: float = _float("VAD_THRESHOLD", 0.7)  # Silero confidence; 0.5 fi
 VAD_MIN_SPEECH_MS: int = _int("VAD_MIN_SPEECH_MS", 120)
 VAD_MIN_VOLUME: float = _float("VAD_MIN_VOLUME", 0.7)  # ignore distant/quiet voices
 CONTEXT_MAX_MESSAGES: int = _int("CONTEXT_MAX_MESSAGES", 12)
+# ---------------------------------------------------------------- background-noise suppressor (Person 4)
+# Adaptive soft noise gate before STT + live Silero VAD tightening from the room's
+# measured noise floor (fallback_eval NOISE_PROFILES / recommend_vad_params).
+NOISE_SUPPRESSOR_ENABLED: bool = _bool("NOISE_SUPPRESSOR_ENABLED", True)
+NOISE_GATE_ATTENUATION_DB: float = _float("NOISE_GATE_ATTENUATION_DB", 24.0)  # cut applied to background-only audio
+NOISE_GATE_HANGOVER_MS: int = _int("NOISE_GATE_HANGOVER_MS", 300)  # keep gate open across short pauses
+NOISE_FLOOR_WINDOW_S: float = _float("NOISE_FLOOR_WINDOW_S", 4.0)  # rolling window for the ambient estimate
+NOISE_ADAPTIVE_VAD: bool = _bool("NOISE_ADAPTIVE_VAD", True)  # tighten Silero VAD in loud rooms (never loosens)
 VAD_SILENCE_MS: int = _int("VAD_SILENCE_MS", 400)  # + 0.3 s resume window keeps split phrases in one turn
 
 # ---------------------------------------------------------------- terminator ("done") mode

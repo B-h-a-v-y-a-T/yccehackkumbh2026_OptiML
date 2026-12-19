@@ -286,6 +286,10 @@ class VoiceLockEngine:
             thr = self.threshold - SHORT_THRESHOLD_DROP
         else:
             if not scored:
+                if config.VOICE_LOCK_STRICT:
+                    self.last_verified = False
+                    self.blocked_count += 1
+                    return VerificationResult(False, None, "unverified_blocked", duration)
                 return VerificationResult(True, None, "verify_error", duration)
             thr = self.threshold - (RECENT_THRESHOLD_DROP if recently and duration < 0.85 else 0.0)
 
@@ -520,7 +524,11 @@ class VoiceLockCollector:
         if pending:
             done, _ = await asyncio.wait([asyncio.shield(t) for t in pending], timeout=timeout)
             if not done and not any(w.task.done() for w in windows):
-                logger.warning(f"voice lock: no score within {timeout}s; allowing turn")
+                if config.VOICE_LOCK_STRICT and duration >= config.VOICE_LOCK_MIN_VERIFY_S:
+                    logger.warning(f"voice lock: no score within {timeout}s; blocking turn (strict)")
+                    self.engine.blocked_count += 1
+                    return VerificationResult(False, None, "verify_timeout_blocked", round(duration, 3))
+                logger.warning(f"voice lock: no score within {timeout}s; allowing short turn")
                 return VerificationResult(True, None, "verify_timeout", round(duration, 3))
         scored = []
         for w in windows:

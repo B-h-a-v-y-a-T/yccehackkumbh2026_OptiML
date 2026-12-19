@@ -148,6 +148,9 @@ class TranscriptGuard(FrameProcessor):
         self._manual_commit_task: asyncio.Task | None = None
         self._final_arrived_event = asyncio.Event()
         self._waiting_for_final = False
+        # After a locally spotted "Done" the STT's own (often misheard) final for
+        # that word ("And.", "On.", "Done.") arrives late: swallow short chunks.
+        self._swallow_short_until = 0.0
         self._draft_turn_opened = False
 
     def _eff_confirm_s(self) -> float:
@@ -335,6 +338,8 @@ class TranscriptGuard(FrameProcessor):
                 await self._go_to_sleep("sleep_intent")
                 return
             if is_wake_only(raw):
+                if await self._bye_hint_sleep(raw):
+                    return
                 return self._drop(raw, "wake word only")
             text = strip_wake_prefix(raw).strip()
             await self._handle_terminator_final(frame, text, raw)
@@ -349,6 +354,8 @@ class TranscriptGuard(FrameProcessor):
             return
         # "Edi" said again mid-session ("I ID", "Eddie") is not a question.
         if is_wake_only(raw):
+            if await self._bye_hint_sleep(raw):
+                return
             return self._drop(raw, "wake word only")
         text = strip_wake_prefix(raw).strip()
         frame.text = text
@@ -399,6 +406,12 @@ class TranscriptGuard(FrameProcessor):
         if self.session.response_pending and not self.session.bot_speaking and not self._waiting_for_final:
             return self._drop(raw, "input stopped after Done (agent executing)")
 
+        # The tail of a locally spotted "Done" (misheard "And." / "On.") is not content.
+        if time.monotonic() < self._swallow_short_until and len(cleaned.split()) <= 3:
+            if self._waiting_for_final:
+                self._final_arrived_event.set()
+            return self._drop(raw, "trailing 'Done' after local commit")
+
         # New speech cancels any pending bare-"done" confirm window.
         await self._cancel_confirm()
 
@@ -437,6 +450,8 @@ class TranscriptGuard(FrameProcessor):
 
     async def _handle_manual_commit(self, reason: str) -> None:
         await self._cancel_confirm()
+        if reason == "spoken_done":
+            self._swallow_short_until = time.monotonic() + 2.5
         if not self.session.vad_speaking and not (self.session.partial_transcript or "").strip():
             await self._commit_terminator_turn(reason=reason)
             return
@@ -464,7 +479,10 @@ class TranscriptGuard(FrameProcessor):
                 if partial:
                     term = extract_terminator(partial)
                     cleaned = term.cleaned_text.strip()
-                    if is_meaningful_transcript(cleaned):
+                    # After a spoken "Done" the pending partial IS that word, misheard
+                    # ("Okay", "Yeah", "Thank you"): never glue it onto the question.
+                    short_tail = reason == "spoken_done" and len(cleaned.split()) <= 3
+                    if is_meaningful_transcript(cleaned) and not short_tail:
                         self.session.terminator_draft.append(cleaned)
                     self.session.partial_transcript = ""
             finally:
@@ -586,6 +604,19 @@ class TranscriptGuard(FrameProcessor):
         await self.session.emit_telemetry(
             wake_event="VOICE_BLOCKED", speaker_verified=False, speaker_reason=result.reason
         )
+        return False
+
+    async def _bye_hint_sleep(self, raw: str) -> bool:
+        """STT heard only "Edi" ("AD.") while the local spotter just heard "bye":
+        together that is "Bye Edi" with the "bye" lost by the cloud STT."""
+        hint = getattr(self.session, "last_bye_hint_at", 0.0)
+        if hint and time.monotonic() - hint <= 3.0:
+            self.session.last_bye_hint_at = 0.0
+            logger.info(f"sleep intent: {raw!r} + local 'bye'")
+            await self.cancel_terminator_timers()
+            self._draft_turn_opened = False
+            await self._go_to_sleep("sleep_intent")
+            return True
         return False
 
     def _drop(self, text: str, reason: str) -> None:

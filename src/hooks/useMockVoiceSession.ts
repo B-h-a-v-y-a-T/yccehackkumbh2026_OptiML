@@ -78,6 +78,10 @@ export interface LiveVoiceInfo {
   backendMode: string;
   cloudBytesSent: number;
   activeKeytermCount: number;
+  /** Background-noise suppressor (Person 4): live room profile + floor. */
+  noiseProfile?: string | null;
+  ambientNoiseDbfs?: number | null;
+  noiseSuppressedPct?: number | null;
   error: string | null;
   botUrl: string;
   wake: () => void;

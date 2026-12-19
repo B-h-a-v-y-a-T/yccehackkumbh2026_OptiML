@@ -68,13 +68,31 @@ def normalize_for_intent(text: str) -> str:
         t = t.replace(k, v)
     t = _PUNCT_RE.sub(" ", t)
     t = t.replace("eddie", "edi").replace("eddy", "edi").replace("edy", "edi")
+    words = []
+    for w in t.split():
+        # STT spellings of "Edi" ("by AD", "bye Addy", "bye I D") and of "bye".
+        if w in _EDI_SPELLINGS:
+            w = "edi"
+        elif w in ("by", "bai", "buy", "बाय") and (not words or words[-1] in ("bye", "ok", "okay")):
+            w = "bye"  # only utterance-initial: "by AD." yes, "Dijkstra by Edi" no
+        words.append(w)
+    t = " ".join(words)
+    t = t.replace("good bye", "goodbye").replace("i d", "edi").replace("a d", "edi")
     return " ".join(t.split())
+
+
+_EDI_SPELLINGS = frozenset({"ad", "adi", "addy", "ady", "aidy", "addie", "edie", "idi", "id", "ed", "edhi", "एडी", "ईडी", "एडि", "आईडी"})
+# A whole utterance that is just a goodbye ends the session too.
+_BARE_GOODBYES = frozenset({"bye", "bye bye", "goodbye", "ok bye", "okay bye", "bye now", "thank you bye", "thanks bye"})
 
 
 def is_sleep_intent(text: str | None, phrases: Iterable[str] = config.SLEEP_PHRASES) -> bool:
     if not text:
         return False
-    norm = f" {normalize_for_intent(text)} "
+    norm_text = normalize_for_intent(text)
+    if norm_text in _BARE_GOODBYES:
+        return True
+    norm = f" {norm_text} "
     return any(f" {p} " in norm for p in phrases)
 
 

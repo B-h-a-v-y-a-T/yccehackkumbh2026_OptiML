@@ -54,6 +54,7 @@ from core import events  # noqa: E402
 from core import voice_lock as vl  # noqa: E402
 from core.session import VoiceSession  # noqa: E402
 from core.terminator_mode import merge_terminator_keyterms  # noqa: E402
+from noise_suppressor import BackgroundNoiseSuppressor  # noqa: E402
 from hooks import stem_sidecar  # noqa: E402
 from turn_controller import (  # noqa: E402
     AdaptiveUserTurnStopStrategy,
@@ -320,7 +321,9 @@ async def run_bot(transport, runner_args: RunnerArguments):
     vl.VOICEPRINTS.prune_expired(config.VOICEPRINT_TTL_S)
     logger.info(f"session {session.session_id} starting in MODE={mode}")
 
-    gate = PrivacyWakeWordGate(session, build_spotter())
+    from core.command_spotter import build_command_spotter
+
+    gate = PrivacyWakeWordGate(session, build_spotter(), command_spotter=build_command_spotter())
     output = OutputController(session)
 
     if mode == "offline":
@@ -352,6 +355,8 @@ async def run_bot(transport, runner_args: RunnerArguments):
             min_volume=config.VAD_MIN_VOLUME,
         )
     )
+    # Person 4 background-noise suppressor: soft gate + live VAD tightening.
+    suppressor = BackgroundNoiseSuppressor(session, vad_analyzer=vad)
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -364,7 +369,7 @@ async def run_bot(transport, runner_args: RunnerArguments):
     )
 
     pipeline = Pipeline(
-        [transport.input(), gate, stt, guard, user_agg, shaper, llm, tts, output, transport.output(), assistant_agg]
+        [transport.input(), gate, suppressor, stt, guard, user_agg, shaper, llm, tts, output, transport.output(), assistant_agg]
     )
     worker = PipelineWorker(
         pipeline,

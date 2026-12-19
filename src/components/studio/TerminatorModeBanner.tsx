@@ -20,10 +20,14 @@ export function TerminatorModeBanner({ terminatorMode }: Props) {
   useEffect(() => {
     if (!canCommit) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = ((document.activeElement?.tagName ?? '') as string).toUpperCase();
-      const interactive = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON';
-      if ((e.code === 'Space' && !interactive) || (e.code === 'Enter' && (e.ctrlKey || e.metaKey))) {
+      const el = document.activeElement as HTMLElement | null;
+      const tag = (el?.tagName ?? '').toUpperCase();
+      // Only real text fields keep Space. A focused BUTTON must NOT: the browser would
+      // "click" it instead (e.g. Clear draft after you clicked it once -> draft wiped).
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el?.isContentEditable);
+      if ((e.code === 'Space' && !typing) || (e.code === 'Enter' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
+        if (tag === 'BUTTON') el?.blur();
         commit();
       }
     };
@@ -67,7 +71,10 @@ export function TerminatorModeBanner({ terminatorMode }: Props) {
             <button
               type="button"
               disabled={!canCommit}
-              onClick={commit}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                commit();
+              }}
               className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Send size={12} /> Send now (&quot;Done&quot;) [Space]
@@ -75,7 +82,10 @@ export function TerminatorModeBanner({ terminatorMode }: Props) {
             <button
               type="button"
               disabled={!canCommit}
-              onClick={cancel}
+              onClick={(e) => {
+                e.currentTarget.blur(); // never leave Clear draft focused for the next Space press
+                cancel();
+              }}
               className="inline-flex items-center gap-1 rounded-full border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Trash2 size={12} /> Clear draft

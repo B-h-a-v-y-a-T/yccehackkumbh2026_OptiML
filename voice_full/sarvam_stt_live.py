@@ -15,10 +15,18 @@ import time
 from typing import Any, Awaitable, Callable
 
 from loguru import logger
-from pipecat.frames.frames import CancelFrame, EndFrame, Frame, StartFrame, STTUpdateSettingsFrame
+from pipecat.frames.frames import (
+    CancelFrame,
+    EndFrame,
+    Frame,
+    StartFrame,
+    STTUpdateSettingsFrame,
+    VADUserStoppedSpeakingFrame,
+)
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 
+import config
 from core.text_utils import clean_keyterms
 
 _TERMINATOR_KEEPALIVE_INTERVAL_S = 20.0
@@ -39,6 +47,13 @@ class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
         self._session = session
         self._terminator_ping_task: asyncio.Task | None = None
         self.last_keyterm_dispatch_ms: float | None = None
+        # Pre-roll delay line (manual endpointing): local VAD confirms speech
+        # ~0.2-0.35 s after it begins, and Sarvam ignores audio that reached it
+        # before `speech_start`, which clipped the first word ("Explain" ->
+        # "plain", "Bye Edi" -> "AD"). Audio is still streamed continuously, just
+        # STT_PREROLL_MS late, so `speech_start` always precedes the onset; the
+        # line is flushed on speech end, so final-transcript latency is unchanged.
+        self._preroll = bytearray()
 
     @property
     def active_keyterms(self) -> list[str]:
@@ -65,6 +80,34 @@ class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
             await self._notify("stt_keyterm_update_failed", {"error": str(e)})
         return clean
 
+    def _preroll_bytes(self) -> int:
+        if self._endpointing != "manual" or config.STT_PREROLL_MS <= 0:
+            return 0
+        rate = self.sample_rate or config.SAMPLE_RATE
+        return int(rate * config.STT_PREROLL_MS / 1000) * 2  # mono int16
+
+    def _drain_preroll(self) -> None:
+        """Move delayed audio into the parent's send buffer (before speech_end)."""
+        if self._preroll:
+            self._audio_buffer.extend(self._preroll)
+            self._preroll.clear()
+
+    async def run_stt(self, audio: bytes):
+        limit = self._preroll_bytes()
+        if not limit or not audio:
+            async for f in super().run_stt(audio):
+                yield f
+            return
+        self._preroll.extend(audio)
+        overflow = len(self._preroll) - limit
+        if overflow <= 0:
+            yield None
+            return
+        release = bytes(self._preroll[:overflow])
+        del self._preroll[:overflow]
+        async for f in super().run_stt(release):
+            yield f
+
     async def force_speech_end(self) -> None:
         """Signal Sarvam to finalize an open manual-endpointing utterance now."""
         if (
@@ -74,6 +117,8 @@ class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
         ):
             self._manual_turn_open = False
             try:
+                self._drain_preroll()
+                await self._flush_audio_buffer()
                 await self._send_json({"event": "speech_end"})
             except Exception as e:
                 logger.warning(f"Sarvam force speech_end failed: {e}")
@@ -93,6 +138,8 @@ class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
                 logger.debug(f"Sarvam terminator keepalive failed: {e}")
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._drain_preroll()  # the parent flushes _audio_buffer, then sends speech_end
         if isinstance(frame, StartFrame) and self._terminator_ping_task is None:
             self._terminator_ping_task = self.create_task(
                 self._terminator_keepalive_loop(), name="sarvam-terminator-keepalive"

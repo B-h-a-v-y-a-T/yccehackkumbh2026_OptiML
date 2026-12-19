@@ -41,7 +41,7 @@ export function VoiceLockPill({ voiceLock, onSetup }: Props) {
           className={cn('inline-flex items-center gap-1.5 py-2 pl-3 pr-2 text-[12px] font-medium', locked ? 'text-emerald-600 dark:text-emerald-400' : 'text-ink')}
         >
           {locked ? <Lock size={13} /> : <Globe size={13} className="text-muted" />}
-          <span className="hidden whitespace-nowrap xl:inline">{locked ? 'My Voice Only' : 'All Voices'}</span>
+          <span className="hidden whitespace-nowrap 2xl:inline">{locked ? 'My Voice Only' : 'All Voices'}</span>
           {locked && voiceLock.blocked > 0 && (
             <span className="rounded-full bg-rose/15 px-1.5 font-mono text-[10px] text-rose" title="Other voices ignored">
               {voiceLock.blocked}

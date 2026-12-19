@@ -38,6 +38,11 @@ export interface VoiceFullTelemetry {
   terminator_draft?: string;
   terminator_remaining_s?: number | null;
   terminator_warning?: boolean;
+  // Background-noise suppressor (additive fields)
+  noise_profile?: string;
+  ambient_noise_dbfs?: number | null;
+  noise_gate_open?: boolean;
+  noise_suppressed_pct?: number;
   wake_event?: string;
   wake_keyword?: string;
   error?: string;

@@ -83,6 +83,13 @@ export function LiveStatusPill({ live, connection, onEnd, onReconnect }: PillPro
             <div className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
               voice_full · {live.backendMode} · {live.cloudBytesSent.toLocaleString()} B sent
             </div>
+            {live.noiseProfile && (
+              <div className="px-3 pb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted" title="Background-noise suppressor: room profile, measured noise floor, share of audio suppressed">
+                noise · {live.noiseProfile.replace(/_/g, ' ')}
+                {typeof live.ambientNoiseDbfs === 'number' && ` · ${live.ambientNoiseDbfs.toFixed(0)} dBFS`}
+                {typeof live.noiseSuppressedPct === 'number' && ` · ${live.noiseSuppressedPct.toFixed(0)}% gated`}
+              </div>
+            )}
             {live.error && <div className="mx-3 mb-1 rounded-md bg-rose/10 px-2 py-1.5 text-[12px] text-rose">{live.error}</div>}
             {connection === 'ended' ? (
               <button role="menuitem" className={item} onClick={() => { onReconnect(); setOpen(false); }}>

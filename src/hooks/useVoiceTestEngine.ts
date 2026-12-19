@@ -11,7 +11,9 @@ import { echoSimilarity } from '../lib/voiceAnswerMatcher';
  *   2. the browser's speechSynthesis, picking the best hi-IN / mr-IN / en-IN voice.
  * STT, best first:
  *   1. browser SpeechRecognition (streams interim words, so speaking can barge in mid-sentence);
- *   2. Sarvam via `POST /api/voice-test/stt` (record, then upload) when the browser has none.
+ *   2. Sarvam via `POST /api/voice-test/stt` when the browser has none: hands-free and real
+ *      time. The mic stays open (also while the quiz reads aloud), a local energy VAD cuts each
+ *      answer the moment the student stops talking, and only that short WAV clip is uploaded.
  *
  * Nothing here touches Live Studio's WebRTC session: separate <audio> element, recognizer and
  * mic stream, all released on unmount.
@@ -48,7 +50,44 @@ const BASE = (
 const VOICE_API = `${BASE}/api/voice-test`;
 const SLOW_RATE = 0.72;
 const ECHO_THRESHOLD = 0.6;
-const RECORD_MAX_MS = 6000;
+const SEG_MAX_MS = 7000; // longest single answer clip
+const SEG_END_SILENCE_MS = 650; // silence that ends an answer
+const SEG_MIN_SPEECH_MS = 220; // shorter blips (clicks, coughs) are ignored
+const SEG_PREROLL_MS = 300; // audio kept from just before speech onset
+
+/** 16 kHz mono 16-bit WAV from float samples at `rate`. */
+function encodeWav(chunks: Float32Array[], rate: number): Blob {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const ratio = rate / 16000;
+  const outLen = Math.floor(total / ratio);
+  const flat = new Float32Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    flat.set(c, off);
+    off += c.length;
+  }
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const v = new DataView(buf);
+  const w = (o: number, s: string) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, 'RIFF');
+  v.setUint32(4, 36 + outLen * 2, true);
+  w(8, 'WAVE');
+  w(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true);
+  v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  w(36, 'data');
+  v.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, flat[Math.floor(i * ratio)]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
 
 type RecognitionCtor = new () => SpeechRecognitionLike;
 interface SpeechRecognitionLike {
@@ -88,9 +127,24 @@ function pickVoice(langs: string[]): SpeechSynthesisVoice | null {
   return voices.find((v) => v.lang.toLowerCase().startsWith(prefix ?? 'en')) ?? null;
 }
 
+/** Remembered when browser recognition proved unusable here, so the next quiz starts on Sarvam. */
+const STT_PREF_KEY = 'vanistem.voiceQuiz.stt';
+function rememberedSarvam(): boolean {
+  try {
+    return window.localStorage.getItem(STT_PREF_KEY) === 'sarvam';
+  } catch {
+    return false;
+  }
+}
+function initialSttTier(): SttTier {
+  // Tentative: confirmed (or undone) once /status says whether the backend has STT.
+  if (rememberedSarvam() && 'MediaRecorder' in window) return 'sarvam';
+  return recognitionCtor() ? 'browser' : 'none';
+}
+
 export function useVoiceTestEngine({ style, onTranscript }: Options) {
   const [ttsTier, setTtsTier] = useState<TtsTier>('speechSynthesis' in window ? 'browser' : 'none');
-  const [sttTier, setSttTier] = useState<SttTier>(recognitionCtor() ? 'browser' : 'none');
+  const [sttTier, setSttTier] = useState<SttTier>(initialSttTier);
   const [speaking, setSpeaking] = useState(false);
   const [activePart, setActivePart] = useState<string | null>(null);
   const [speakingRate, setSpeakingRate] = useState<number | null>(null);
@@ -101,7 +155,9 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
   const [hearing, setHearing] = useState(false);
   /** Backend STT is available: used if browser recognition turns out not to work here. */
   const backendSttRef = useRef(false);
-  const sttTierRef = useRef<SttTier>(recognitionCtor() ? 'browser' : 'none');
+  const sttTierRef = useRef<SttTier>(initialSttTier());
+  /** Set once startSarvamRecording exists: lets the browser-failure path switch over live. */
+  const startSarvamRef = useRef<(() => Promise<void>) | null>(null);
   const micGranted = useRef(false);
   const failures = useRef({ network: 0, quickEnds: 0, startedAt: 0, gotResult: false });
 
@@ -125,6 +181,8 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
   const wantListening = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  /** Hands-free Sarvam listener: AudioContext + processor, torn down by stopRecorder. */
+  const vadRef = useRef<{ ctx: AudioContext; proc: ScriptProcessorNode; src: MediaStreamAudioSourceNode; flush: () => void } | null>(null);
   const unmounted = useRef(false);
 
   // ── tier detection: awaitable so Question 1 never races ahead onto robotic browser speech ──
@@ -138,7 +196,12 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
         ttsTierRef.current = tier;
         setTtsTier(tier);
         backendSttRef.current = !!s?.stt && 'MediaRecorder' in window;
-        if (!recognitionCtor()) {
+        if (sttTierRef.current === 'sarvam' && !backendSttRef.current) {
+          // remembered preference, but this backend has no STT: back to the browser
+          const st: SttTier = recognitionCtor() ? 'browser' : 'none';
+          sttTierRef.current = st;
+          setSttTier(st);
+        } else if (!recognitionCtor()) {
           const st: SttTier = backendSttRef.current ? 'sarvam' : 'none';
           sttTierRef.current = st;
           setSttTier(st);
@@ -316,6 +379,14 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
   );
 
   const stopRecorder = useCallback(() => {
+    const vad = vadRef.current;
+    vadRef.current = null;
+    if (vad) {
+      vad.flush(); // an answer in progress is still transcribed
+      vad.proc.disconnect();
+      vad.src.disconnect();
+      void vad.ctx.close().catch(() => undefined);
+    }
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') rec.stop();
     recorderRef.current = null;
@@ -325,15 +396,38 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
 
   /** Give up on browser recognition: switch to Sarvam STT if the backend has it, else explain. */
   const browserRecognitionUnusable = useCallback((why: string) => {
-    wantListening.current = false;
-    setListening(false);
+    const wasListening = wantListening.current;
     setHearing(false);
     setInterim('');
     if (backendSttRef.current) {
+      // Switch to Sarvam silently and keep listening: no tap needed, no error shown.
       sttTierRef.current = 'sarvam';
       setSttTier('sarvam');
-      setMicError(`${why} Switched to server speech recognition: tap the mic, speak, then tap again.`);
+      setMicError(null);
+      try {
+        window.localStorage.setItem(STT_PREF_KEY, 'sarvam');
+      } catch {
+        /* private mode: just not remembered */
+      }
+      console.info(`[voice quiz] ${why} Using server speech recognition.`);
+      const dead = recRef.current;
+      recRef.current = null;
+      try {
+        dead?.abort();
+      } catch {
+        /* already stopped */
+      }
+      if (wasListening && !unmounted.current && startSarvamRef.current) {
+        wantListening.current = true;
+        setListening(true);
+        void startSarvamRef.current();
+      } else {
+        wantListening.current = false;
+        setListening(false);
+      }
     } else {
+      wantListening.current = false;
+      setListening(false);
       setMicError(`${why} Use Chrome or Edge, or tap an option / press 1-4.`);
     }
   }, []);
@@ -391,7 +485,8 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
         // 'no-speech' / 'aborted': onend restarts while we still want to listen
       };
       rec.onend = () => {
-        recRef.current = null;
+        if (recRef.current === rec) recRef.current = null;
+        if (sttTierRef.current !== 'browser') return; // switched to Sarvam: never restart this
         setHearing(false);
         if (!wantListening.current || unmounted.current) {
           setListening(false);
@@ -405,7 +500,8 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
           return;
         }
         window.setTimeout(() => {
-          if (wantListening.current && !recRef.current && !unmounted.current) startBrowserRecognition(lang);
+          if (wantListening.current && !recRef.current && !unmounted.current && sttTierRef.current === 'browser')
+            startBrowserRecognition(lang);
         }, 150 + f.quickEnds * 250);
       };
       try {
@@ -441,47 +537,103 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
     }
   }, []);
 
+  const transcribeClip = useCallback(
+    async (blob: Blob) => {
+      setInterim('…');
+      try {
+        const r = await fetch(`${VOICE_API}/stt`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob });
+        const data = r.ok ? ((await r.json()) as { transcript?: string }) : null;
+        setInterim('');
+        if (data?.transcript && !unmounted.current) deliver(data.transcript, true);
+      } catch {
+        setInterim('');
+        setMicError('Could not transcribe that: say it again, or tap an option.');
+      }
+    },
+    [deliver],
+  );
+
+  /** Hands-free: open mic + local energy VAD; each spoken answer is uploaded as soon as it ends. */
   const startSarvamRecording = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       if (!wantListening.current || unmounted.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
       streamRef.current = stream;
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      const chunks: Blob[] = [];
-      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      rec.onstop = async () => {
-        wantListening.current = false;
-        setListening(false);
-        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-        if (!blob.size || unmounted.current) return;
-        setInterim('…');
-        try {
-          const r = await fetch(`${VOICE_API}/stt`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
-          const data = r.ok ? ((await r.json()) as { transcript?: string }) : null;
-          setInterim('');
-          if (data?.transcript) deliver(data.transcript, true);
-        } catch {
-          setInterim('');
-          setMicError('Could not transcribe that: tap an option instead.');
-        }
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctx();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(1024, 1, 1);
+      const rate = ctx.sampleRate;
+      const blockMs = (1024 / rate) * 1000;
+      const preroll: Float32Array[] = [];
+      const prerollMax = Math.ceil(SEG_PREROLL_MS / blockMs);
+      let seg: Float32Array[] = [];
+      let inSpeech = false;
+      let speechMs = 0;
+      let silenceMs = 0;
+      let floor = 0.004;
+
+      const finish = () => {
+        const clip = seg;
+        const voiced = speechMs;
+        seg = [];
+        inSpeech = false;
+        speechMs = 0;
+        silenceMs = 0;
+        setHearing(false);
+        if (voiced >= SEG_MIN_SPEECH_MS && clip.length) void transcribeClip(encodeWav(clip, rate));
       };
-      recorderRef.current = rec;
-      rec.start();
-      window.setTimeout(() => recorderRef.current === rec && stopRecorder(), RECORD_MAX_MS);
+
+      proc.onaudioprocess = (ev) => {
+        const input = ev.inputBuffer.getChannelData(0);
+        const block = new Float32Array(input);
+        let sum = 0;
+        for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
+        const level = Math.sqrt(sum / block.length);
+        // While the quiz is talking, demand a clearly louder voice (echo-cancel residue).
+        const thr = Math.max(0.012, floor * 3.2) * (speakingTextRef.current ? 1.8 : 1);
+        const loud = level >= thr;
+        if (!inSpeech) {
+          floor = floor * 0.97 + Math.min(level, 0.05) * 0.03;
+          preroll.push(block);
+          if (preroll.length > prerollMax) preroll.shift();
+          if (loud) {
+            inSpeech = true;
+            seg = preroll.splice(0);
+            speechMs = blockMs;
+            silenceMs = 0;
+            setHearing(true);
+          }
+          return;
+        }
+        seg.push(block);
+        if (loud) {
+          speechMs += blockMs;
+          silenceMs = 0;
+        } else {
+          silenceMs += blockMs;
+        }
+        if (silenceMs >= SEG_END_SILENCE_MS || seg.length * blockMs >= SEG_MAX_MS) finish();
+      };
+      src.connect(proc);
+      proc.connect(ctx.destination); // required for onaudioprocess to fire; output stays silent
+      vadRef.current = { ctx, proc, src, flush: () => inSpeech && finish() };
     } catch {
       wantListening.current = false;
       setListening(false);
       setMicError('Microphone blocked: tap an option instead, or allow the mic.');
     }
-  }, [deliver, stopRecorder]);
+  }, [transcribeClip]);
+  startSarvamRef.current = startSarvamRecording;
 
   const startListening = useCallback((): boolean => {
     // already running (a dead recognizer that is still "wanted" is restarted below)
-    if (wantListening.current && (recRef.current || recorderRef.current)) return true;
+    if (wantListening.current && (recRef.current || recorderRef.current || vadRef.current)) return true;
     setMicError(null);
     const tier = sttTierRef.current;
     if (tier === 'none') {
@@ -506,12 +658,11 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
         }
         return;
       }
-      // record-then-upload cannot hear us over our own speech: stop talking first
-      stopSpeaking();
+      // hands-free: keeps listening while the quiz reads (talking over it = barge-in)
       void startSarvamRecording();
     })();
     return true;
-  }, [ensureMic, startBrowserRecognition, startSarvamRecording, stopSpeaking]);
+  }, [ensureMic, startBrowserRecognition, startSarvamRecording]);
 
   const stopListening = useCallback(() => {
     wantListening.current = false;
@@ -524,8 +675,8 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
         /* already stopped */
       }
     }
-    // Sarvam tier: stopping the recorder uploads what was said
-    if (recorderRef.current) stopRecorder();
+    // Sarvam tier: stopping uploads an answer still in progress
+    if (recorderRef.current || vadRef.current) stopRecorder();
     setListening(false);
     setHearing(false);
     setInterim('');
@@ -548,6 +699,14 @@ export function useVoiceTestEngine({ style, onTranscript }: Options) {
         /* noop */
       }
       recRef.current = null;
+      const vad = vadRef.current;
+      vadRef.current = null;
+      if (vad) {
+        vad.proc.onaudioprocess = null;
+        vad.proc.disconnect();
+        vad.src.disconnect();
+        void vad.ctx.close().catch(() => undefined);
+      }
       const rec = recorderRef.current;
       if (rec && rec.state !== 'inactive') {
         rec.onstop = null;
