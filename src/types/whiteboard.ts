@@ -16,6 +16,7 @@ export type WhiteboardTargetZone =
 
 export type WhiteboardAction =
   | 'choreograph_lesson'
+  | 'solve_example'
   | 'append_zone'
   | 'solve_in_rubbed'
   | 'duster_wipe';

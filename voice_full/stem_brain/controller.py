@@ -129,13 +129,15 @@ class StemBrainController:
                             "misconception_alert": card.get("misconception_alert"),
                         }
                     )
-                    await emit_callback(
-                        {
-                            "type": "ui_morph",
-                            "turn_id": turn_id,
-                            "card": card,
-                        }
-                    )
+                    ui_msg: dict[str, Any] = {
+                        "type": "ui_morph",
+                        "turn_id": turn_id,
+                        "card": card,
+                    }
+                    if card.get("board_layout") == "example_only":
+                        ui_msg["target_zone"] = "right_steps"
+                        ui_msg["action"] = "solve_example"
+                    await emit_callback(ui_msg)
             except asyncio.CancelledError:
                 return
 

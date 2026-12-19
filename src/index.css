@@ -114,7 +114,21 @@
   0%, 100% { text-shadow: 0 0 10px rgba(224,64,40, 0.35); }
   50% { text-shadow: 0 0 22px rgba(224,64,40, 0.75); }
 }
-.katex { font-size: 1.05em; }
+.katex {
+  font-size: 1.05em;
+  white-space: normal;
+  max-width: 100%;
+}
+.katex .katex-html {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 0.35em 0 !important;
+}
 
 /* Recharts tweaks */
 .recharts-cartesian-grid line { stroke: var(--line); }

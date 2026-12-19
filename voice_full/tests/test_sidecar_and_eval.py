@@ -71,6 +71,30 @@ async def test_bridge_drives_keyterms_and_cards():
     await bridge.on_final_transcript(5, "Explain with an easier example", "hi-IN", update_keyterms_fn, emit_event_fn)
     morph2 = [e for e in calls["ev"] if e["type"] == "ui_morph"]
     assert morph2 and morph2[0]["card"]["solved_example"]["problem"] != card["solved_example"]["problem"]
+    assert morph2[0]["card"].get("board_layout") == "example_only"
+    assert morph2[0].get("target_zone") == "right_steps"
+    assert morph2[0].get("action") == "solve_example"
+
+
+def test_bare_latex_wrapping_and_example_only():
+    from stem_brain.visual_sidecar import _clean_pure_latex, _wants_example_only, _wrap_bare_latex_in_prose
+
+    wrapped1 = _wrap_bare_latex_in_prose(r"Evaluate \int_{0}^{1} 2x \cos(x^2) \, dx.")
+    assert wrapped1 == r"Evaluate $\int_{0}^{1} 2x \cos(x^2) \, dx$."
+
+    wrapped2 = _wrap_bare_latex_in_prose(r"Integrate to get [\sin(u)]_{0}^{1} = \sin(1) - \sin(0).")
+    assert wrapped2 == r"Integrate to get $[\sin(u)]_{0}^{1} = \sin(1) - \sin(0)$."
+
+    # Already-delimited math must stay untouched
+    existing = r"Let $u = x^2$, so $du = 2x\,dx$."
+    assert _wrap_bare_latex_in_prose(existing) == existing
+
+    assert _clean_pure_latex(r"$x^2$ where $x > 0$") == r"x^2 \text{ where } x > 0"
+
+    assert _wants_example_only("Give me an example on integration by substitution") is True
+    assert _wants_example_only(r"Evaluate \int_0^1 2x cos(x^2) dx") is True
+    assert _wants_example_only("Solve another question") is True
+    assert _wants_example_only("What is Kirchhoff's voltage law?") is False
 
 
 # ------------------------------------------------------------- Person 4 eval

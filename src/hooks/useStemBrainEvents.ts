@@ -114,6 +114,7 @@ function normalizeCard(c: Record<string, unknown>): Record<string, unknown> {
     concept_breakdown: typeof c.concept_breakdown === 'string' ? c.concept_breakdown.trim() : '',
     solved_example: normalizeSolvedExample(c.solved_example),
     follow_ups: isStrArr(c.follow_ups) ? c.follow_ups : [],
+    board_layout: c.board_layout === 'example_only' ? 'example_only' : 'lesson',
     misconception_alert:
       isObj(c.misconception_alert) && typeof c.misconception_alert.claimed === 'string' && typeof c.misconception_alert.correction === 'string'
         ? c.misconception_alert

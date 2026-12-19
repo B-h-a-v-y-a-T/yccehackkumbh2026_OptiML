@@ -107,9 +107,145 @@ def _wants_easier_example(transcript: str) -> bool:
     return any(c in low for c in _EASIER_CUES)
 
 
+_EXAMPLE_DIRECT_CUES = (
+    "give an example",
+    "give me an example",
+    "solve an example",
+    "solve a question",
+    "solve question",
+    "solve example",
+    "show an example",
+    "only example",
+    "just an example",
+    "example please",
+    "example batao",
+    "example do",
+    "example samjhao",
+    "sawal solve",
+    "solve a problem",
+    "worked example",
+    "sample problem",
+    "practice problem",
+    "solve this",
+    "evaluate ",
+    "integrate ",
+    "differentiate ",
+    "compute ",
+    "numerical",
+)
+
+
+def _wants_example_only(transcript: str) -> bool:
+    """Return True when the student primarily asks for an example/problem to be solved."""
+    low = (transcript or "").lower().strip()
+    if not low:
+        return False
+    if _wants_another_question(low) or _wants_easier_example(low):
+        return True
+    if any(cue in low for cue in _EXAMPLE_DIRECT_CUES):
+        return True
+    asks_concept = any(
+        cue in low
+        for cue in (
+            "what is ",
+            "what are ",
+            "explain ",
+            "define ",
+            "meaning of ",
+            "intuition ",
+            "theory ",
+            "what does ",
+        )
+    )
+    if asks_concept:
+        return False
+    return bool(re.search(r"\b(?:example|question|problem|solve|find)\b", low))
+
+
+_MATH_CMD_START_RE = re.compile(
+    r"(?:\[)?\\(?:int|iint|sum|prod|lim|d?frac|sqrt|vec|hat|bar|mathrm|text|mathbf|sin|cos|tan|log|ln|exp|left|Delta|pi|theta|lambda|alpha|beta|gamma)(?![a-zA-Z])"
+)
+_ENGLISH_STOP_RE = re.compile(
+    r"\s+(?:and|or|to|get|gives|so|then|where|when|with|from|into|becomes|which|that|for|using|by|as|is|are|the|in|on|of)\b",
+    re.IGNORECASE,
+)
+
+
+def _wrap_bare_latex_in_prose(text: str) -> str:
+    """Wrap un-delimited LaTeX math spans in prose inside `$...$` cleanly."""
+    if not text:
+        return ""
+    s = _fix_latex_escapes(text)
+    s = re.sub(r"\\\[([\s\S]+?)\\\]", lambda m: f"${m.group(1).strip()}$", s)
+    s = re.sub(r"\\\(([\s\S]+?)\\\)", lambda m: f"${m.group(1).strip()}$", s)
+
+    # Only scan plain gaps outside `$...$`, `$$...$$`, and backticks
+    parts = re.split(r"(`[^`]+`|\$\$[\s\S]+?\$\$|\$[^$\n]+\$)", s)
+    rebuilt: list[str] = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            rebuilt.append(part)
+            continue
+        if "\\" not in part:
+            rebuilt.append(part)
+            continue
+
+        # Replace obvious bare LaTeX spans while halting at English prose words or sentence endings
+        buf: list[str] = []
+        pos = 0
+        while pos < len(part):
+            m = _MATH_CMD_START_RE.search(part, pos)
+            if not m:
+                buf.append(part[pos:])
+                break
+            start = m.start()
+            buf.append(part[pos:start])
+
+            # Extend until sentence punctuation (`. ` / `!` / `?`), newline, or English stop word outside braces
+            end = m.end()
+            brace_depth = 0
+            paren_depth = 0
+            bracket_depth = 1 if part[start] == "[" else 0
+            while end < len(part):
+                ch = part[end]
+                if ch == "{":
+                    brace_depth += 1
+                elif ch == "}" and brace_depth > 0:
+                    brace_depth -= 1
+                elif ch == "(":
+                    paren_depth += 1
+                elif ch == ")" and paren_depth > 0:
+                    paren_depth -= 1
+                elif ch == "[":
+                    bracket_depth += 1
+                elif ch == "]" and bracket_depth > 0:
+                    bracket_depth -= 1
+
+                if brace_depth == 0 and paren_depth == 0 and bracket_depth == 0:
+                    if ch in "\n;!?":
+                        break
+                    if ch == "." and (end + 1 >= len(part) or not part[end + 1].isdigit()):
+                        break
+                    stop_m = _ENGLISH_STOP_RE.match(part, end)
+                    if stop_m:
+                        break
+                end += 1
+
+            expr = part[start:end].strip().rstrip(", ")
+            tail_ws = part[start:end][len(expr) :] if len(expr) < end - start else ""
+            if expr.startswith("[") and "]" not in expr:
+                buf.append("[")
+                expr = expr[1:].lstrip()
+            buf.append(f"${expr}$" + tail_ws)
+            pos = end
+
+        rebuilt.append("".join(buf))
+    return "".join(rebuilt)
+
+
 def _normalize_classroom_fields(card: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     raw_cb = card.get("concept_breakdown")
-    concept_breakdown = raw_cb.strip() if isinstance(raw_cb, str) and raw_cb.strip() else ""
+    concept_breakdown = _wrap_bare_latex_in_prose(raw_cb) if isinstance(raw_cb, str) and raw_cb.strip() else ""
 
     raw_ex = card.get("solved_example")
     solved_example: dict[str, Any] | None = None
@@ -125,13 +261,13 @@ def _normalize_classroom_fields(card: dict[str, Any]) -> tuple[str, dict[str, An
             and ans.strip()
             and isinstance(steps_raw, list)
         ):
-            steps = [_fix_latex_escapes(str(s)) for s in steps_raw if isinstance(s, (str, int, float)) and str(s).strip()][:6]
+            steps = [_wrap_bare_latex_in_prose(str(s)) for s in steps_raw if isinstance(s, (str, int, float)) and str(s).strip()][:6]
             if steps:
                 difficulty = diff_raw if diff_raw in ("easy", "medium", "hard") else "medium"
                 solved_example = {
-                    "problem": _fix_latex_escapes(prob),
+                    "problem": _wrap_bare_latex_in_prose(prob),
                     "steps": steps,
-                    "answer": _fix_latex_escapes(ans),
+                    "answer": _wrap_bare_latex_in_prose(ans),
                     "difficulty": difficulty,
                 }
     return concept_breakdown, solved_example
@@ -171,11 +307,33 @@ def _normalize_optional_fields(
 
 
 def _fix_latex_escapes(text: str) -> str:
-    """Restore accidental single-escaped JSON control chars like `\text`, `\times`, `\theta`, `\frac`."""
+    """Restore accidental single-escaped JSON control chars like `\text`, `\times`, `\theta`, `\frac`, `\right`."""
     if not text:
         return ""
-    s = text.replace("\t", r"\t").replace("\f", r"\f").replace("\b", r"\b")
+    s = (
+        text.replace("\t", r"\t")
+        .replace("\f", r"\f")
+        .replace("\b", r"\b")
+    )
+    s = re.sub(r"\r(?=[a-zA-Z])", r"\\r", s)
     return s.strip()
+
+
+def _clean_pure_latex(text: str) -> str:
+    """Normalize top-level `latex` field so it stays pure KaTeX (no stray `$` delimiters)."""
+    s = _fix_latex_escapes(text)
+    if "$" not in s:
+        return s
+    parts = re.split(r"(\$[^$]+\$)", s)
+    out: list[str] = []
+    for p in parts:
+        if not p:
+            continue
+        if p.startswith("$") and p.endswith("$") and len(p) > 2:
+            out.append(p[1:-1].strip())
+        elif p.strip():
+            out.append(rf"\text{{ {p.strip()} }}")
+    return " ".join(out).strip()
 
 
 def _clean_plain_title(title: str) -> str:
@@ -208,16 +366,18 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
         clean_title = _clean_plain_title(title)
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, clean_title)
         concept_breakdown, solved_example = _normalize_classroom_fields(card)
+        board_layout = "example_only" if card.get("board_layout") == "example_only" else "lesson"
         return {
             "card_type": "formula_card",
             "title": clean_title,
-            "latex": _fix_latex_escapes(latex),
+            "latex": _clean_pure_latex(latex),
             "highlight_term": _fix_latex_escapes(highlight_term) if isinstance(highlight_term, str) and highlight_term.strip() else None,
-            "note": _fix_latex_escapes(note),
-            "concept_breakdown": _fix_latex_escapes(concept_breakdown),
+            "note": _wrap_bare_latex_in_prose(note),
+            "concept_breakdown": concept_breakdown,
             "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
+            "board_layout": board_layout,
         }
 
     if card_type == "code_highlight":
@@ -238,6 +398,7 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
         valid_lines = [n for n in highlight_lines if 1 <= n <= len(code)]
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
         concept_breakdown, solved_example = _normalize_classroom_fields(card)
+        board_layout = "example_only" if card.get("board_layout") == "example_only" else "lesson"
         return {
             "card_type": "code_highlight",
             "title": title.strip(),
@@ -248,6 +409,7 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
+            "board_layout": board_layout,
         }
 
     if card_type == "mini_plot":
@@ -269,6 +431,7 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("mini_plot 'params' must be dict")
         follow_ups, misconception_alert = _normalize_optional_fields(card, card_type, title)
         concept_breakdown, solved_example = _normalize_classroom_fields(card)
+        board_layout = "example_only" if card.get("board_layout") == "example_only" else "lesson"
         return {
             "card_type": "mini_plot",
             "title": title.strip(),
@@ -281,6 +444,7 @@ def validate_card(card: dict[str, Any]) -> dict[str, Any]:
             "solved_example": solved_example,
             "follow_ups": follow_ups,
             "misconception_alert": misconception_alert,
+            "board_layout": board_layout,
         }
 
     raise ValueError(f"Unsupported card_type: {card_type!r}")
@@ -346,17 +510,23 @@ class VisualSidecar:
             return self._remember(validate_card(mutated))
 
         wants_variant = _wants_another_question(transcript) or _wants_easier_example(transcript)
+        example_only = _wants_example_only(transcript)
+
+        def _finalize(raw_card: dict[str, Any]) -> dict[str, Any]:
+            if example_only and raw_card.get("solved_example"):
+                raw_card = {**raw_card, "board_layout": "example_only"}
+            return self._remember(validate_card(raw_card))
 
         # Tier 1b: Instant preset fast-path (< 5 ms) for fresh topic entry (bypassed when
         # the student specifically asks for another question or an easier example).
         if not wants_variant:
             preset = self._try_preset_fast_path(transcript)
             if preset is not None:
-                return self._remember(validate_card(preset))
+                return _finalize(preset)
 
         # Tier 2: Unseen-topic or classroom follow-up example generation via Sarvam + fallback.
         card = await self._tier2_unseen_topic(transcript, topic)
-        return self._remember(validate_card(card))
+        return _finalize(card)
 
     def _try_in_place_mutation(self, transcript: str) -> dict[str, Any] | None:
         if self.current_card is None:
@@ -661,21 +831,26 @@ class VisualSidecar:
             "Rules:\n"
             "- Answer ONLY the student's current query directly. Do NOT carry over unrelated prior topics.\n"
             "- 'title' must be crisp plain text (NO $ or LaTeX inside 'title').\n"
-            "- In JSON strings, always double-escape LaTeX backslashes (e.g. `\\\\frac`, `\\\\text{net}`).\n"
-            "- ALWAYS include a clear `concept_breakdown` and a concrete, step-by-step numeric/trace `solved_example` (`problem`, 3-5 `steps`, `answer`).\n"
-            "- Use `$...$` for inline math inside strings (`steps`, `problem`, `answer`, `concept_breakdown`).\n"
+            "- 'latex' must be pure KaTeX math ONLY (NEVER put $ delimiters inside 'latex'; use \\\\text{...} if words are needed).\n"
+            "- Prefer proper LaTeX (`\\\\int`, `\\\\frac`, `\\\\cdot`, `\\\\sin`) rather than Unicode math symbols.\n"
+            "- In JSON strings, always double-escape LaTeX backslashes (e.g. `\\\\frac`, `\\\\text{net}`, `\\\\int_{0}^{1}`).\n"
+            "- ALWAYS wrap EVERY mathematical expression, symbol, integral, equation, and bound in `$...$` inside `steps`, `problem`, `answer`, `note`, and `concept_breakdown` (e.g. `Evaluate $\\\\int_{0}^{1} 2x \\\\cos(x^2) \\\\, dx$.`, NEVER leave bare `\\\\int` outside `$...$`).\n"
+            "- ALWAYS include a clear `concept_breakdown` and a COMPLETE, concrete step-by-step `solved_example` (`problem`, 3-6 `steps`, `answer`).\n"
+            "- NEVER write vague placeholder steps like 'Simplify to obtain the final numeric value', 'Compute the result', or 'Evaluate to get answer'. ALWAYS compute the actual simplified symbolic/numerical answer explicitly (e.g. `$= \\\\sin(1) - 0 = \\\\sin(1) \\\\approx 0.8415$`).\n"
             "- If asked for another question or an easier example, solve a brand-new problem (much simpler numbers/everyday analogy if easy/simpler was requested).\n"
             "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'."
         )
         wants_another = _wants_another_question(transcript)
         wants_easier = _wants_easier_example(transcript)
-        if wants_another or wants_easier:
+        wants_ex_only = _wants_example_only(transcript)
+        if wants_another or wants_easier or wants_ex_only:
             prior_title = (self.current_card or {}).get("title") or "none"
             prior_probs = " | ".join(self.recent_problems[-4:]) if self.recent_problems else "none"
             user_msg = (
                 f"Active topic: {topic}\n"
                 f"Current whiteboard title: {prior_title}\n"
-                f"Previously solved (DO NOT repeat): {prior_probs}\n"
+                f"Previously solved (DO NOT repeat if asking for another): {prior_probs if (wants_another or wants_easier) else 'none'}\n"
+                f"Student asked ONLY for a complete solved example/problem: {'YES (put complete problem, full concrete computation steps with NO skipped/vague step, and exact evaluated final answer in solved_example)' if wants_ex_only else 'no'}\n"
                 f"Student wants another problem: {'YES' if wants_another else 'no'}\n"
                 f"Student wants easier example: {'YES (use super-simple beginner numbers)' if wants_easier else 'no'}\n"
                 f"Student query: {transcript}"
@@ -685,8 +860,9 @@ class VisualSidecar:
         payload = json.dumps(
             {
                 "model": model,
-                "temperature": 0.25 if (_wants_another_question(transcript) or _wants_easier_example(transcript)) else 0.15,
-                "max_tokens": 850,
+                "temperature": 0.25 if (wants_another or wants_easier) else 0.15,
+                "max_tokens": 950,
+                "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_msg},
@@ -708,7 +884,13 @@ class VisualSidecar:
         content = (body["choices"][0]["message"].get("content") or "").strip()  # [integration] null-safe
         if content.startswith("```"):
             content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.DOTALL).strip()
-        return json.loads(content)
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            # Rescue single-escaped LaTeX commands (`\int`, `\cos`, `\sin`, `\,`) inside JSON strings
+            repaired = re.sub(r'(?<!\\)\\(?![\\"/bfnrtu])', r'\\\\', content)
+            m = re.search(r"\{[\s\S]*\}", repaired)
+            return json.loads(m.group(0) if m else repaired)
 
     def _deterministic_fallback_card(self, transcript: str, topic: str) -> dict[str, Any]:
         lower = transcript.lower()
@@ -732,8 +914,8 @@ class VisualSidecar:
                 },
             }
 
-        # Classroom follow-up rotation when offline or LLM timed out on "another question" / "easier example".
-        if (_wants_another_question(lower) or _wants_easier_example(lower)) and self.current_card is not None:
+        # Classroom follow-up / example-only rotation when offline or LLM timed out.
+        if _wants_another_question(lower) or _wants_easier_example(lower) or _wants_example_only(lower):
             variants = self._offline_classroom_variants(topic, _wants_easier_example(lower))
             if variants:
                 pick = variants[self.variant_index % len(variants)]
@@ -837,6 +1019,28 @@ class VisualSidecar:
                             "Two numbers summing to $7$ with product $10$ are $5$ and $2$.",
                         ],
                         "answer": "$\\lambda_1 = 5, \\lambda_2 = 2$.",
+                        "difficulty": "easy",
+                    },
+                },
+            ]
+        if topic in ("calculus", "physics"):
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "Integration by Substitution",
+                    "latex": r"\int f(g(x))\,g'(x)\,dx = \int f(u)\,du",
+                    "highlight_term": r"g'(x)\,dx",
+                    "note": "Spot an inner function $u = g(x)$ whose derivative appears right beside it.",
+                    "concept_breakdown": "Chain rule in reverse: substitute $u = g(x)$ and $du = g'(x)\\,dx$ to simplify both the integrand and the limits.",
+                    "solved_example": {
+                        "problem": "Evaluate $\\int_{0}^{1} 2x \\cos(x^2)\\,dx$.",
+                        "steps": [
+                            "Let $u = x^2$, so $du = 2x\\,dx$.",
+                            "Change bounds: at $x = 0$, $u = 0^2 = 0$; at $x = 1$, $u = 1^2 = 1$.",
+                            "Rewrite as $\\int_{0}^{1} \\cos(u)\\,du$.",
+                            "Integrate: $[\\sin(u)]_{0}^{1} = \\sin(1) - \\sin(0) = \\sin(1) - 0 = \\sin(1)$.",
+                        ],
+                        "answer": "$\\sin(1) \\approx 0.8415$.",
                         "difficulty": "easy",
                     },
                 },

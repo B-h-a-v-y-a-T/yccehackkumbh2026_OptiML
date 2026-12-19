@@ -51,6 +51,7 @@ export interface FormulaCard {
   solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
+  board_layout?: 'lesson' | 'example_only';
 }
 
 export interface CodeHighlightCard {
@@ -66,6 +67,7 @@ export interface CodeHighlightCard {
   solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
+  board_layout?: 'lesson' | 'example_only';
 }
 
 export interface MiniPlotPoint {
@@ -92,6 +94,7 @@ export interface MiniPlotCard {
   solved_example?: SolvedExample | null;
   follow_ups?: string[];
   misconception_alert?: { claimed: string; correction: string } | null;
+  board_layout?: 'lesson' | 'example_only';
 }
 
 /** The three card shapes Person 2's `ui_morph` can carry. */

@@ -265,7 +265,12 @@ class StemBrainBridge:
                     # First card of a remediation keeps the student's test misconception on screen.
                     card = {**card, "misconception_alert": self._pending_alert}
                     self._pending_alert = None
-                await emit_event_fn(events.ui_morph_event(turn_id, card))
+                out_ev = events.ui_morph_event(turn_id, card)
+                if payload.get("target_zone"):
+                    out_ev["target_zone"] = payload["target_zone"]
+                if payload.get("action"):
+                    out_ev["action"] = payload["action"]
+                await emit_event_fn(out_ev)
             elif kind == "mode_update":
                 await emit_event_fn(events.mode_update_event(turn_id, payload["personality"], payload["socratic"]))
             elif kind == "lecture_notes":

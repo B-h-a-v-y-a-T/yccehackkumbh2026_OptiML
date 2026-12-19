@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from 'react';
 import type { PenSpeed } from '../../types/whiteboard';
 import { Katex } from '../common/Katex';
 import { cn } from '../../lib/cn';
+import { tokenizeRichMath } from '../../lib/mathText';
 
 const SPEED_CHAR_MS: Record<PenSpeed, number> = {
   normal: 14,
@@ -142,26 +143,6 @@ export function MarkerUnderline({
   );
 }
 
-interface Token {
-  type: 'text' | 'math' | 'code';
-  raw: string;
-}
-
-function tokenizeMixed(text: string): Token[] {
-  return text
-    .split(/(\$[^$]+\$|`[^`]+`)/g)
-    .filter(Boolean)
-    .map((part) => {
-      if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
-        return { type: 'math', raw: part.slice(1, -1) };
-      }
-      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-        return { type: 'code', raw: part.slice(1, -1) };
-      }
-      return { type: 'text', raw: part };
-    });
-}
-
 /**
  * Progressive character-by-character handwritten text reveal with an inline zero-width-space
  * caret `<span ref={caretRef}>\u200B</span>` reporting exact baseline coordinates to the Marker.
@@ -187,7 +168,7 @@ export function PenText({
   onDone?: () => void;
   className?: string;
 }) {
-  const tokens = useMemo(() => tokenizeMixed(text), [text]);
+  const tokens = useMemo(() => tokenizeRichMath(text), [text]);
   const totalSteps = useMemo(
     () => tokens.reduce((acc, tok) => acc + (tok.type === 'text' ? tok.raw.length : 1), 0),
     [tokens],
@@ -266,7 +247,9 @@ export function PenText({
       rendered.push(<span key={i}>{slice}</span>);
     } else if (tok.type === 'math') {
       remaining -= 1;
-      rendered.push(<Katex key={i} latex={tok.raw} className="mx-0.5 inline-block align-baseline" />);
+      rendered.push(
+        <Katex key={i} latex={tok.raw} display={false} className="mx-0.5 inline max-w-full align-baseline" />,
+      );
     } else {
       remaining -= 1;
       rendered.push(
@@ -278,7 +261,7 @@ export function PenText({
   }
 
   return (
-    <span className={className}>
+    <span className={cn('break-words', className)}>
       {rendered}
       {active && !done && revealed < totalSteps && !interrupted && (
         <span ref={caretRef} className="inline select-none text-[1em] leading-none" aria-hidden>
