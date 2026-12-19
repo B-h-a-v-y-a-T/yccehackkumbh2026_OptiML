@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
-import { Code2, LineChart, Loader2, ShieldAlert, Sigma, Waves, X } from 'lucide-react';
+import { Code2, LineChart, ShieldAlert, Sigma, Waves, X } from 'lucide-react';
 import type { StemCard } from '../../types/rtvi';
 import type { WhiteboardAction, WhiteboardTargetZone } from '../../types/whiteboard';
 import type { GuardrailState } from '../../hooks/useStemBrainEvents';
@@ -162,26 +162,12 @@ export function CompanionCanvas({
             onStarter={onStarter}
             onFollowUp={onFollowUp}
             selectedFollowUp={selectedFollowUp}
+            cardLoading={cardLoading}
             guardrail={guardrail}
             emptyState={<EmptyState onStarter={onStarter} />}
           />
         </CardErrorBoundary>
       </div>
-
-      <AnimatePresence>
-        {cardLoading && (
-          <motion.div
-            key="loading"
-            role="status"
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            className="pointer-events-none absolute right-4 top-14 z-10 inline-flex items-center gap-2 rounded-full border bg-panel/90 px-3 py-1.5 font-mono text-[11px] text-muted shadow-card backdrop-blur"
-          >
-            <Loader2 size={13} className="animate-spin text-tomato" /> Preparing visual…
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

@@ -18,7 +18,7 @@ export function KeytermRibbon({ topic, keyterms, enabled, variant = 'bar', class
   const inline = variant === 'inline';
   const hasTopic = topic && topic !== WAITING;
   return (
-    <div className={cn('flex min-w-0 items-center gap-2.5', inline ? 'h-10' : 'h-12 shrink-0 border-b px-5', className)}>
+    <div className={cn('flex min-w-0 items-center gap-2.5 overflow-hidden', inline ? 'h-9' : 'h-12 shrink-0 border-b px-5', className)}>
       <Sparkles size={14} className={cn('shrink-0', enabled ? 'text-dusk' : 'text-muted')} />
       <AnimatePresence mode="wait" initial={false}>
         <motion.span
@@ -29,7 +29,7 @@ export function KeytermRibbon({ topic, keyterms, enabled, variant = 'bar', class
           transition={{ duration: 0.22 }}
           title={topic}
           className={cn(
-            'shrink-0 truncate rounded-full px-2.5 py-1 text-[12px] font-medium',
+            'min-w-0 shrink truncate rounded-full px-2.5 py-1 text-[12px] font-medium',
             inline ? 'max-w-[190px]' : 'max-w-[240px]',
             hasTopic ? 'bg-dusk text-white shadow-[0_6px_16px_-8px_rgba(72,94,117,0.8)]' : 'bg-ink/[0.04] text-muted dark:bg-white/5',
           )}

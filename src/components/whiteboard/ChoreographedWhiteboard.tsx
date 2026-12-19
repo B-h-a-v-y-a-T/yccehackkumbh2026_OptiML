@@ -5,6 +5,7 @@ import {
   Check,
   Eraser,
   GraduationCap,
+  Loader2,
   ShieldCheck,
   Sparkles,
   X,
@@ -50,6 +51,7 @@ interface Props {
   onStarter?: (id: StarterId) => void;
   onFollowUp?: (text: string) => void;
   selectedFollowUp?: string | null;
+  cardLoading?: boolean;
   guardrail?: GuardrailState | null;
   emptyState: React.ReactNode;
 }
@@ -188,6 +190,7 @@ export function ChoreographedWhiteboard({
   onRecoveryChoose,
   onFollowUp,
   selectedFollowUp,
+  cardLoading,
   guardrail,
   emptyState,
 }: Props) {
@@ -850,16 +853,32 @@ export function ChoreographedWhiteboard({
           )}
         </div>
 
-        <WhiteboardToolDock
-          tool={tool}
-          onToolChange={setTool}
-          autoWipeLock={autoWipeLock}
-          onToggleLock={() => setAutoWipeLock((v) => !v)}
-          penSpeed={penSpeed}
-          onSpeedChange={setPenSpeed}
-          onWipeFull={triggerFullWipe}
-          hasContent={hasWrittenContent}
-        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <AnimatePresence>
+            {cardLoading && (
+              <motion.div
+                key="loading"
+                role="status"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-canvas/90 px-2.5 py-1 font-mono text-[10.5px] text-muted shadow-card"
+              >
+                <Loader2 size={12} className="animate-spin text-tomato" /> Preparing visual…
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <WhiteboardToolDock
+            tool={tool}
+            onToolChange={setTool}
+            autoWipeLock={autoWipeLock}
+            onToggleLock={() => setAutoWipeLock((v) => !v)}
+            penSpeed={penSpeed}
+            onSpeedChange={setPenSpeed}
+            onWipeFull={triggerFullWipe}
+            hasContent={hasWrittenContent}
+          />
+        </div>
       </div>
 
       {/* Pending Topic Prompt when user explicitly clicked Lock */}

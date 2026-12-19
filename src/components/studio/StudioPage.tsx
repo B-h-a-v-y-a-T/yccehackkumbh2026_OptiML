@@ -48,8 +48,18 @@ function useOrbSize() {
 
 const NOTICE_ICON = { info: Info, ok: CheckCircle2, warn: TriangleAlert } as const;
 
-/** Short-lived status line under the header (follow-up chosen, stale card ignored, …). */
-function NoticeToast({ notice, onDone }: { notice: StemNotice | null; onDone: () => void }) {
+/** Short-lived status line (follow-up chosen, stale card ignored, …). */
+function NoticeToast({
+  notice,
+  onDone,
+  bottomOffsetPx,
+  avoidCenterOrb,
+}: {
+  notice: StemNotice | null;
+  onDone: () => void;
+  bottomOffsetPx?: number;
+  avoidCenterOrb?: boolean;
+}) {
   useEffect(() => {
     if (!notice) return;
     const id = window.setTimeout(onDone, notice.tone === 'warn' ? 4200 : 3200);
@@ -57,18 +67,27 @@ function NoticeToast({ notice, onDone }: { notice: StemNotice | null; onDone: ()
   }, [notice, onDone]);
   const Icon = notice ? NOTICE_ICON[notice.tone] : Info;
   return (
-    <div className="pointer-events-none absolute left-1/2 top-[70px] z-40 -translate-x-1/2">
+    <div
+      style={bottomOffsetPx ? { bottom: `${bottomOffsetPx}px` } : undefined}
+      className={cn(
+        'pointer-events-none absolute right-4 z-40 flex justify-center sm:left-auto sm:justify-end',
+        bottomOffsetPx ? 'left-4' : avoidCenterOrb ? 'bottom-28 left-4 sm:bottom-4' : 'bottom-4 left-4',
+      )}
+    >
       <AnimatePresence mode="wait">
         {notice && (
           <motion.div
             key={notice.id}
             role="status"
-            initial={{ opacity: 0, y: -8, scale: 0.97 }}
+            initial={{ opacity: 0, y: 8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.22 }}
             className={cn(
-              'indic inline-flex max-w-[min(640px,90vw)] items-center gap-2 rounded-full border bg-panel/95 px-4 py-2 text-[13px] shadow-xl backdrop-blur',
+              'indic inline-flex items-center gap-2 rounded-full border bg-panel/95 px-4 py-2 text-[13px] shadow-xl backdrop-blur',
+              avoidCenterOrb
+                ? 'max-w-[min(520px,calc(100vw-2rem))] sm:max-w-[min(520px,calc(50vw-72px))]'
+                : 'max-w-[min(560px,calc(100vw-2rem))]',
               notice.tone === 'warn' && 'border-rose/40',
               notice.tone === 'ok' && 'border-emerald-500/40',
             )}
@@ -196,6 +215,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
 
   const [hudOpen, setHudOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
+  const [simHeight, setSimHeight] = useState(0);
   const [notesOpen, setNotesOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'studio' | 'test' | 'mastery'>('studio');
   // Switching away from the Studio tab auto-stops the voice tutor (it waits for "Edi" on return).
@@ -336,52 +356,52 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas px-4">
       {/* ── Header ── */}
-      <header className="flex h-16 shrink-0 items-center gap-3">
-        <button onClick={onBack} aria-label="Back to home" className="shrink-0 rounded-md px-1 py-1 transition hover:opacity-80">
-          <BrandMark />
-        </button>
-        {/* Segmented View Switcher: Live Studio | Test Mode | Mastery */}
-        <nav
-          aria-label="Workspace view"
-          className="flex shrink-0 items-center rounded-full border bg-panel/90 p-0.5 shadow-card"
-        >
-          {(
-            [
-              { id: 'studio', label: 'Live Studio', icon: Mic },
-              { id: 'test', label: 'Test Mode', icon: ClipboardCheck, dot: learning.profile.weak_topics.length > 0 },
-              { id: 'mastery', label: 'Mastery', icon: TrendingUp },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition',
-                  active ? 'bg-ink text-canvas shadow-sm' : 'text-muted hover:text-ink',
-                )}
-              >
-                <Icon size={13} />
-                <span className="hidden sm:inline">{tab.label}</span>
-                {'dot' in tab && tab.dot && !active && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose" title="Weak topic flagged" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-        {activeTab === 'studio' && (
-          <KeytermRibbon topic={state.topic} keyterms={state.keyterms} enabled={session.keytermsEnabled} variant="inline" className="hidden flex-1 xl:flex" />
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <button onClick={onBack} aria-label="Back to home" className="shrink-0 rounded-md px-1 py-1 transition hover:opacity-80">
+            <BrandMark compact className="sm:hidden" />
+            <BrandMark className="hidden sm:inline-flex" />
+          </button>
+          {/* Segmented View Switcher: Live Studio | Test Mode | Mastery */}
+          <nav
+            aria-label="Workspace view"
+            className="flex shrink-0 items-center rounded-full border bg-panel/90 p-0.5 shadow-card"
+          >
+            {(
+              [
+                { id: 'studio', label: 'Live Studio', icon: Mic },
+                { id: 'test', label: 'Test Mode', icon: ClipboardCheck, dot: learning.profile.weak_topics.length > 0 },
+                { id: 'mastery', label: 'Mastery', icon: TrendingUp },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px] font-medium transition',
+                    active ? 'bg-ink text-canvas shadow-sm' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <Icon size={13} />
+                  <span className={live ? 'hidden lg:inline' : 'hidden md:inline'}>{tab.label}</span>
+                  {'dot' in tab && tab.dot && !active && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose" title="Weak topic flagged" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <VoiceModeSwitch mode={mode} onChange={onModeChange} />
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
           {live && <TerminatorModePill terminatorMode={live.terminatorMode} />}
-          <div className={live ? 'hidden 2xl:block' : undefined}>
+          <div className={live ? 'hidden 2xl:block' : 'hidden lg:block'}>
             <TeachingModePills personality={stem.state.personality} socratic={stem.state.socratic} />
           </div>
           <AnimatePresence>
@@ -392,13 +412,16 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
                 onClick={() => setNotesOpen(true)}
-                className="relative inline-flex items-center gap-2 rounded-full border border-tomato/30 bg-tomato/10 px-3.5 py-2 text-[12px] font-medium text-tomato-700 transition hover:bg-tomato/15 dark:text-tomato-300"
+                title="Session Notes Ready"
+                className="relative inline-flex items-center gap-1.5 rounded-full border border-tomato/30 bg-tomato/10 px-3 py-2 text-[12px] font-medium text-tomato-700 transition hover:bg-tomato/15 dark:text-tomato-300"
               >
                 <span className="relative flex h-1.5 w-1.5">
                   <span className="absolute inset-0 animate-ping rounded-full bg-tomato opacity-60" />
                   <span className="relative h-1.5 w-1.5 rounded-full bg-tomato" />
                 </span>
-                <NotebookText size={13} /> <span className="hidden lg:inline">Session Notes Ready</span>
+                <NotebookText size={13} />
+                <span className="hidden min-[1700px]:inline">Session Notes Ready</span>
+                <span className="hidden xl:inline min-[1700px]:hidden">Notes</span>
               </motion.button>
             )}
           </AnimatePresence>
@@ -406,12 +429,22 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           <button
             onClick={() => setHudOpen((o) => !o)}
             aria-expanded={hudOpen}
-            className="inline-flex items-center gap-2 rounded-full border bg-panel px-3.5 py-2 font-mono text-[11px] uppercase tracking-[0.14em] shadow-card transition hover:border-dusk/40"
+            className="inline-flex items-center gap-1.5 rounded-full border bg-panel px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] shadow-card transition hover:border-dusk/40"
           >
-            <Activity size={13} className="text-dusk" /> <span className={live ? 'hidden 2xl:inline' : undefined}>Telemetry</span>
+            <Activity size={13} className="text-dusk" /> <span className={live ? 'hidden 2xl:inline' : 'hidden md:inline'}>Telemetry</span>
           </button>
         </div>
       </header>
+
+      {activeTab === 'studio' && (
+        <KeytermRibbon
+          topic={state.topic}
+          keyterms={state.keyterms}
+          enabled={session.keytermsEnabled}
+          variant="inline"
+          className="mb-1.5 h-8 shrink-0 px-1"
+        />
+      )}
 
       <AnimatePresence>
         {state.orb === 'BARGE_IN' && (
@@ -553,9 +586,9 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.98 }}
             transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute right-4 top-16 z-30 flex h-[min(80vh,680px)] w-[min(420px,calc(100vw-2rem))] origin-top-right flex-col overflow-hidden rounded-2xl border bg-panel/95 shadow-2xl backdrop-blur-xl"
+            className="absolute right-4 top-14 z-30 flex h-[min(80vh,680px)] w-[min(420px,calc(100vw-2rem))] origin-top-right flex-col overflow-hidden rounded-2xl border bg-panel/95 shadow-2xl backdrop-blur-xl"
           >
-            <div className="flex h-7 shrink-0 items-center justify-center border-b">
+            <div className="relative flex h-7 shrink-0 items-center justify-center border-b">
               <span className="h-1 w-10 rounded-full bg-line" />
               <button onClick={() => setHudOpen(false)} aria-label="Close telemetry" className="absolute right-2 top-1 grid h-5 w-5 place-items-center rounded text-muted hover:text-ink">
                 <X size={14} />
@@ -569,9 +602,14 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
       </AnimatePresence>
 
       {/* Bottom-left demo simulator: collapsed pill by default; Ctrl+Shift+D toggles it open. */}
-      {!live && <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} voiceQuiz={activeTab === 'test'} />}
+      {!live && <SimulatorBar open={simOpen} onOpenChange={setSimOpen} sim={simulator} onHeight={setSimHeight} voiceQuiz={activeTab === 'test'} />}
 
-      <NoticeToast notice={stem.state.notice} onDone={stem.dismissNotice} />
+      <NoticeToast
+        notice={stem.state.notice}
+        onDone={stem.dismissNotice}
+        bottomOffsetPx={!live && simOpen && simHeight > 0 ? simHeight + 28 : undefined}
+        avoidCenterOrb={activeTab === 'studio'}
+      />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
       {live && <VoiceLockSetup open={voiceSetupOpen} voiceLock={live.voiceLock} micId={session.selectedMicId} onClose={() => setVoiceSetupOpen(false)} />}
 
