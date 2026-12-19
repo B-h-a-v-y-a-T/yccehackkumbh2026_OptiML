@@ -50,6 +50,22 @@ from hooks import stem_sidecar
 from language_router import needs_socket_switch, resolve_tts_language
 
 _DIRECTIVE_RE = re.compile(r"(?:\s*\[(?:Reply language|Tutor mode):[^\]]*\])+\s*$")
+# Per-turn tags are always appended as "\n[Reply language: ...]" (+ "\n[Tutor mode: ...]").
+# Cut from the first tag to the end: the Tutor-mode text can itself contain "]"
+# (LaTeX in a whiteboard problem), which defeats the regex above and lets stale
+# topic / whiteboard hints pile up in the history.
+_TAG_START_RE = re.compile(r"\s*\[(?:Reply language|Tutor mode):", re.IGNORECASE)
+# An interrupted turn shorter than this is treated as the first half of the
+# same question ("Newton's..." + "...second law") and merged; anything longer
+# was a separate question the student abandoned by barging in.
+_FRAGMENT_MAX_WORDS = 3
+
+
+def strip_turn_tags(text: str) -> str:
+    m = _TAG_START_RE.search(text)
+    if m:
+        text = text[: m.start()]
+    return _DIRECTIVE_RE.sub("", text).strip()
 
 
 def lang_str(lang: Any) -> str | None:
@@ -331,7 +347,10 @@ class ContextShaper(FrameProcessor):
     """Sits between user_aggregator and the LLM. On every LLM run it:
       * appends one explicit reply-language directive to the latest user message
         (older directives are removed, so history stays clean),
-      * merges consecutive user messages left behind by interrupted turns,
+      * resolves consecutive user messages left behind by interrupted turns:
+        the student's NEWEST question wins (an abandoned question is dropped,
+        only a short fragment of the same question is merged), so the tutor
+        never answers the old question or a mix of both after a barge-in,
       * keeps only the last `max_messages` messages (faster, less drift).
     """
 
@@ -374,10 +393,17 @@ class ContextShaper(FrameProcessor):
                 continue
             m = dict(m)
             if m.get("role") == "user":
-                m["content"] = _DIRECTIVE_RE.sub("", m["content"]).strip()
+                m["content"] = strip_turn_tags(m["content"])
                 if out and isinstance(out[-1], dict) and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), str):
-                    out[-1] = {**out[-1], "content": f"{out[-1]['content']} {m['content']}".strip()}
+                    prev = out[-1]["content"]
+                    if len(prev.split()) <= _FRAGMENT_MAX_WORDS:
+                        out[-1] = {**out[-1], "content": f"{prev} {m['content']}".strip()}
+                    else:
+                        logger.info(f"interrupted question superseded: {prev[:80]!r}")
+                        out[-1] = m
                     continue
+            elif m.get("role") == "assistant" and not m["content"].strip():
+                continue  # empty reply left by an interruption
             out.append(m)
         # Trim, but never start the window on an assistant message.
         if len(out) > self.max_messages:
