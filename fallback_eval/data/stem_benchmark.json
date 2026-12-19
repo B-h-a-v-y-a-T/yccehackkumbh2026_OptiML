@@ -1,0 +1,219 @@
+{
+  "version": "1.0.0",
+  "description": "HackKumbh 2026 Track ED-02 benchmark: 25 tricky English STEM terms across 3 topics and 20 Hinglish / Marathi-English student utterances.",
+  "topics": {
+    "algorithms": [
+      "Dijkstra",
+      "memoization",
+      "asymptotic",
+      "amortized",
+      "topological",
+      "Floyd-Warshall",
+      "recurrence",
+      "backtracking",
+      "trie"
+    ],
+    "circuits": [
+      "Kirchhoff",
+      "impedance",
+      "Thevenin",
+      "Norton",
+      "capacitance",
+      "inductance",
+      "phasor",
+      "reactance"
+    ],
+    "linear_algebra": [
+      "eigenvalue",
+      "eigenvector",
+      "determinant",
+      "orthogonal",
+      "orthonormal",
+      "Jacobian",
+      "diagonalizable",
+      "singular value"
+    ]
+  },
+  "utterances": [
+    {
+      "utterance_id": "alg_01",
+      "language_mix": "hinglish",
+      "topic": "algorithms",
+      "text": "Dijkstra algorithm mein negative edge weights kyun nahi chalte, aur priority queue kaise help karta hai?",
+      "expected_terms": ["Dijkstra"],
+      "clean_wav_path": "fallback_eval/data/clean/u01.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u01_10db.wav"
+    },
+    {
+      "utterance_id": "alg_02",
+      "language_mix": "marathi-english",
+      "topic": "algorithms",
+      "text": "Dynamic programming madhe memoization ani tabulation madhla main farak kay aahe?",
+      "expected_terms": ["memoization"],
+      "clean_wav_path": "fallback_eval/data/clean/u02.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u02_10db.wav"
+    },
+    {
+      "utterance_id": "alg_03",
+      "language_mix": "hinglish",
+      "topic": "algorithms",
+      "text": "Asymptotic notation mein big-O aur amortized analysis ke beech kya difference hota hai?",
+      "expected_terms": ["asymptotic", "amortized"],
+      "clean_wav_path": "fallback_eval/data/clean/u03.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u03_10db.wav"
+    },
+    {
+      "utterance_id": "alg_04",
+      "language_mix": "marathi-english",
+      "topic": "algorithms",
+      "text": "Directed acyclic graph sathi topological sort kasa kaam karto?",
+      "expected_terms": ["topological"],
+      "clean_wav_path": "fallback_eval/data/clean/u04.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u04_10db.wav"
+    },
+    {
+      "utterance_id": "alg_05",
+      "language_mix": "hinglish",
+      "topic": "algorithms",
+      "text": "All-pairs shortest path ke liye Floyd-Warshall aur recurrence relation kaise likhte hain?",
+      "expected_terms": ["Floyd-Warshall", "recurrence"],
+      "clean_wav_path": "fallback_eval/data/clean/u05.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u05_10db.wav"
+    },
+    {
+      "utterance_id": "alg_06",
+      "language_mix": "marathi-english",
+      "topic": "algorithms",
+      "text": "N-Queens problem solve kartana backtracking madhe pruning kashi kartat?",
+      "expected_terms": ["backtracking"],
+      "clean_wav_path": "fallback_eval/data/clean/u06.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u06_10db.wav"
+    },
+    {
+      "utterance_id": "alg_07",
+      "language_mix": "hinglish",
+      "topic": "algorithms",
+      "text": "Autocomplete system ke liye hash map se better trie data structure kyun mana jata hai?",
+      "expected_terms": ["trie"],
+      "clean_wav_path": "fallback_eval/data/clean/u07.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u07_10db.wav"
+    },
+    {
+      "utterance_id": "cir_01",
+      "language_mix": "marathi-english",
+      "topic": "circuits",
+      "text": "Complex mesh analysis madhe Kirchhoff voltage law ani current law kasa apply karaycha?",
+      "expected_terms": ["Kirchhoff"],
+      "clean_wav_path": "fallback_eval/data/clean/u08.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u08_10db.wav"
+    },
+    {
+      "utterance_id": "cir_02",
+      "language_mix": "hinglish",
+      "topic": "circuits",
+      "text": "AC circuit mein resistance aur impedance mein kya farak hota hai jab frequency badhti hai?",
+      "expected_terms": ["impedance"],
+      "clean_wav_path": "fallback_eval/data/clean/u09.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u09_10db.wav"
+    },
+    {
+      "utterance_id": "cir_03",
+      "language_mix": "marathi-english",
+      "topic": "circuits",
+      "text": "Load resistance badaltana Thevenin equivalent circuit ani Norton theorem kadhi vapraycha?",
+      "expected_terms": ["Thevenin", "Norton"],
+      "clean_wav_path": "fallback_eval/data/clean/u10.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u10_10db.wav"
+    },
+    {
+      "utterance_id": "cir_04",
+      "language_mix": "hinglish",
+      "topic": "circuits",
+      "text": "Series RLC circuit mein capacitance aur inductance resonance par kaise cancel hote hain?",
+      "expected_terms": ["capacitance", "inductance"],
+      "clean_wav_path": "fallback_eval/data/clean/u11.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u11_10db.wav"
+    },
+    {
+      "utterance_id": "cir_05",
+      "language_mix": "marathi-english",
+      "topic": "circuits",
+      "text": "Sinusoidal steady state madhe phasor diagram ani inductive reactance kasa calculate kartat?",
+      "expected_terms": ["phasor", "reactance"],
+      "clean_wav_path": "fallback_eval/data/clean/u12.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u12_10db.wav"
+    },
+    {
+      "utterance_id": "cir_06",
+      "language_mix": "hinglish",
+      "topic": "circuits",
+      "text": "Bridge network mein Thevenin voltage nikalte waqt dependent sources ko kaise handle karte hain?",
+      "expected_terms": ["Thevenin"],
+      "clean_wav_path": "fallback_eval/data/clean/u13.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u13_10db.wav"
+    },
+    {
+      "utterance_id": "cir_07",
+      "language_mix": "marathi-english",
+      "topic": "circuits",
+      "text": "Power factor sudharnyasathi circuit madhe capacitive reactance ani impedance kashi match kartat?",
+      "expected_terms": ["reactance", "impedance"],
+      "clean_wav_path": "fallback_eval/data/clean/u14.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u14_10db.wav"
+    },
+    {
+      "utterance_id": "lin_01",
+      "language_mix": "hinglish",
+      "topic": "linear_algebra",
+      "text": "Square matrix ka eigenvalue aur eigenvector geometrically kya represent karte hain?",
+      "expected_terms": ["eigenvalue", "eigenvector"],
+      "clean_wav_path": "fallback_eval/data/clean/u15.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u15_10db.wav"
+    },
+    {
+      "utterance_id": "lin_02",
+      "language_mix": "marathi-english",
+      "topic": "linear_algebra",
+      "text": "Jar matrix cha determinant zero asel tar ti matrix singular ka aste?",
+      "expected_terms": ["determinant"],
+      "clean_wav_path": "fallback_eval/data/clean/u16.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u16_10db.wav"
+    },
+    {
+      "utterance_id": "lin_03",
+      "language_mix": "hinglish",
+      "topic": "linear_algebra",
+      "text": "Gram-Schmidt process se orthogonal vectors ko orthonormal basis mein kaise convert karte hain?",
+      "expected_terms": ["orthogonal", "orthonormal"],
+      "clean_wav_path": "fallback_eval/data/clean/u17.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u17_10db.wav"
+    },
+    {
+      "utterance_id": "lin_04",
+      "language_mix": "marathi-english",
+      "topic": "linear_algebra",
+      "text": "Multivariable calculus madhe coordinate transformation sathi Jacobian matrix ka vapartat?",
+      "expected_terms": ["Jacobian"],
+      "clean_wav_path": "fallback_eval/data/clean/u18.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u18_10db.wav"
+    },
+    {
+      "utterance_id": "lin_05",
+      "language_mix": "hinglish",
+      "topic": "linear_algebra",
+      "text": "Har square matrix diagonalizable kyun nahi hota jabki symmetric matrix hota hai?",
+      "expected_terms": ["diagonalizable"],
+      "clean_wav_path": "fallback_eval/data/clean/u19.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u19_10db.wav"
+    },
+    {
+      "utterance_id": "lin_06",
+      "language_mix": "marathi-english",
+      "topic": "linear_algebra",
+      "text": "Dimensionality reduction madhe SVD mhanje singular value decomposition kasa upyogi padta?",
+      "expected_terms": ["singular value"],
+      "clean_wav_path": "fallback_eval/data/clean/u20.wav",
+      "noisy_wav_path": "fallback_eval/data/noisy_10db/u20_10db.wav"
+    }
+  ]
+}

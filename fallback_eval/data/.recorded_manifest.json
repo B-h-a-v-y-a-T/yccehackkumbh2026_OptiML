@@ -1,0 +1,23 @@
+{
+  "recorded": {
+    "u01": {
+      "duration_s": 10.837,
+      "measured_snr_db": 10.0
+    },
+    "u02": {
+      "duration_s": 9.643,
+      "measured_snr_db": 10.0
+    },
+    "u03": {
+      "duration_s": 10.325,
+      "measured_snr_db": 10.0
+    },
+    "u04": {
+      "duration_s": 7.424,
+      "measured_snr_db": 10.0
+    },
+    "classroom_noise": {
+      "duration_s": 4.181
+    }
+  }
+}

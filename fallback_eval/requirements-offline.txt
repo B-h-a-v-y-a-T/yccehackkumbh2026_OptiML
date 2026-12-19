@@ -1,0 +1,5 @@
+# Optional local offline runtime dependencies for Pipecat + Faster-Whisper + Piper.
+# Base stdlib tests and drop-in interfaces in fallback_eval/ do NOT require these.
+pipecat-ai[whisper,piper,silero]
+faster-whisper
+piper-tts
