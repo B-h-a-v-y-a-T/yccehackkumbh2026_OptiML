@@ -92,9 +92,11 @@ def get_initial_keyterms() -> list[str]:
 
 
 _FALLBACK_SYLLABUS_INSTRUCTION = (
-    "\n\nSTEM GUARDRAIL: Question answers should only be on the basis of STEM "
-    "(Science, Technology, Engineering, and Mathematics). If a question is unrelated to STEM, "
-    "politely decline and ask the student to ask a STEM question."
+    "\n\nSTEM SYLLABUS GUARDRAIL: Enthusiastically answer all valid questions across Physics, "
+    "Chemistry (Physical, Organic, Inorganic), Biology (Botany, Zoology, Cell Bio, Genetics, Physiology, Ecology), "
+    "Mathematics, and Computer Science & Engineering, even when phrased casually in Hinglish, Marathi-English, or Tamil-English. "
+    "ONLY decline genuinely non-academic/off-topic queries (movies, sports, politics, gossip, entertainment) "
+    "and ask concisely for a relevant STEM question."
 )
 
 

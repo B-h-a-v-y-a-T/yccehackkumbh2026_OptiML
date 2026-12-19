@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import math
 import os
 import re
 import urllib.error
 import urllib.request
 from typing import Any
+
+_logger = logging.getLogger(__name__)
 
 LOCKED_CARD_TYPES = ("formula_card", "code_highlight", "mini_plot")
 
@@ -163,8 +166,32 @@ def _wants_example_only(transcript: str) -> bool:
 
 
 _MATH_CMD_START_RE = re.compile(
-    r"(?:\[)?\\(?:int|iint|sum|prod|lim|d?frac|sqrt|vec|hat|bar|mathrm|text|mathbf|sin|cos|tan|log|ln|exp|left|Delta|pi|theta|lambda|alpha|beta|gamma)(?![a-zA-Z])"
+    r"(?:\[)?\\(?:ce|pu|int|iint|sum|prod|lim|d?frac|sqrt|vec|hat|bar|mathrm|text|mathbf|sin|cos|tan|log|ln|exp|left|right|rightarrow|longrightarrow|leftarrow|rightleftharpoons|leftrightharpoons|leftrightarrow|xrightarrow|xleftarrow|implies|iff|uparrow|downarrow|Delta|pi|theta|lambda|alpha|beta|gamma)(?![a-zA-Z])"
 )
+_RAW_JSON_CTRL_LATEX_RE = re.compile(
+    r'(?<!\\)\\(?=(?:'
+    r'rightleftharpoons|rightharpoondown|rightharpoonup|rightarrow|right(?![a-zA-Z])|rho(?![a-zA-Z])|'
+    r'text|tfrac|times|theta|tau|tilde|tan(?![a-zA-Z])|to(?![a-zA-Z])|triangle|'
+    r'frac|dfrac|forall|'
+    r'beta|binom|bar(?![a-zA-Z])|begin|'
+    r'nabla|neq|ne(?![a-zA-Z])|nu(?![a-zA-Z])|notin|not(?![a-zA-Z])'
+    r'))'
+)
+
+
+def _sanitize_raw_json_latex(raw: str) -> str:
+    """Protect single-escaped LaTeX/Chemistry backslashes before `json.loads()` parses them into control chars."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
+    m = re.search(r"\{[\s\S]*\}", text)
+    if m:
+        text = m.group(0)
+    # 1) Protect `\rightarrow`, `\rightleftharpoons`, `\text`, `\frac`, `\beta`, `\nabla`, etc. from JSON escape rules
+    text = _RAW_JSON_CTRL_LATEX_RE.sub(r"\\\\", text)
+    # 2) Double any other invalid JSON escape (`\ce`, `\int`, `\cos`, `\Delta`, `\,`)
+    text = re.sub(r'(?<!\\)\\(?![\\"/bfnrtu])', r"\\\\", text)
+    return text
 _ENGLISH_STOP_RE = re.compile(
     r"\s+(?:and|or|to|get|gives|so|then|where|when|with|from|into|becomes|which|that|for|using|by|as|is|are|the|in|on|of)\b",
     re.IGNORECASE,
@@ -307,7 +334,7 @@ def _normalize_optional_fields(
 
 
 def _fix_latex_escapes(text: str) -> str:
-    """Restore accidental single-escaped JSON control chars like `\text`, `\times`, `\theta`, `\frac`, `\right`."""
+    """Restore accidental single-escaped JSON control chars like `\text`, `\times`, `\theta`, `\frac`, `\right`, `\nu`."""
     if not text:
         return ""
     s = (
@@ -316,6 +343,7 @@ def _fix_latex_escapes(text: str) -> str:
         .replace("\b", r"\b")
     )
     s = re.sub(r"\r(?=[a-zA-Z])", r"\\r", s)
+    s = re.sub(r"\n(?=(?:abla|eq(?![a-zA-Z])|u(?![a-zA-Z])|ot(?![a-zA-Z])))", r"\\n", s)
     return s.strip()
 
 
@@ -475,7 +503,7 @@ def _build_bigo_series(max_n: int = 16) -> list[dict[str, Any]]:
 class VisualSidecar:
     """Async two-tier visual card generator with in-place voice-steered mutations."""
 
-    def __init__(self, llm_timeout_s: float = 4.5, offline_mode: bool = False) -> None:
+    def __init__(self, llm_timeout_s: float = 6.5, offline_mode: bool = False) -> None:
         self.llm_timeout_s = llm_timeout_s
         self.offline_mode = offline_mode
         self.current_card: dict[str, Any] | None = None
@@ -809,8 +837,8 @@ class VisualSidecar:
                 return validate_card(llm_card)
             except asyncio.CancelledError:
                 raise
-            except Exception:  # [integration] any bad/empty LLM reply -> deterministic card
-                pass
+            except Exception as exc:  # [integration] log & fall back cleanly so board is never empty
+                _logger.warning("VisualSidecar Tier-2 LLM/validation failed (topic=%s, query=%r): %s", topic, transcript[:80], exc)
 
         return self._deterministic_fallback_card(transcript, topic)
 
@@ -823,7 +851,8 @@ class VisualSidecar:
         url = os.getenv("SARVAM_API_URL", "https://api.sarvam.ai/v1/chat/completions")
         model = os.getenv("SARVAM_MODEL", "sarvam-105b")
         system_prompt = (
-            "You are preparing a rich Classroom Whiteboard card for a STEM professor teaching a student.\n"
+            "You are preparing a rich Classroom Whiteboard card for a STEM professor teaching an Indian student "
+            "across Physics, Chemistry, Biology, Mathematics, and Computer Science.\n"
             "Return ONLY valid JSON matching one of:\n"
             '1) {"card_type":"formula_card","title":str,"latex":str,"highlight_term":str|null,"note":str,"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
             '2) {"card_type":"code_highlight","title":str,"language":str,"code":[str],"highlight_lines":[int],"concept_breakdown":str,"solved_example":{"problem":str,"steps":[str],"answer":str,"difficulty":"easy"|"medium"|"hard"},"follow_ups":[str]}\n'
@@ -831,13 +860,13 @@ class VisualSidecar:
             "Rules:\n"
             "- Answer ONLY the student's current query directly. Do NOT carry over unrelated prior topics.\n"
             "- 'title' must be crisp plain text (NO $ or LaTeX inside 'title').\n"
-            "- 'latex' must be pure KaTeX math ONLY (NEVER put $ delimiters inside 'latex'; use \\\\text{...} if words are needed).\n"
-            "- Prefer proper LaTeX (`\\\\int`, `\\\\frac`, `\\\\cdot`, `\\\\sin`) rather than Unicode math symbols.\n"
-            "- In JSON strings, always double-escape LaTeX backslashes (e.g. `\\\\frac`, `\\\\text{net}`, `\\\\int_{0}^{1}`).\n"
-            "- ALWAYS wrap EVERY mathematical expression, symbol, integral, equation, and bound in `$...$` inside `steps`, `problem`, `answer`, `note`, and `concept_breakdown` (e.g. `Evaluate $\\\\int_{0}^{1} 2x \\\\cos(x^2) \\\\, dx$.`, NEVER leave bare `\\\\int` outside `$...$`).\n"
-            "- ALWAYS include a clear `concept_breakdown` and a COMPLETE, concrete step-by-step `solved_example` (`problem`, 3-6 `steps`, `answer`).\n"
-            "- NEVER write vague placeholder steps like 'Simplify to obtain the final numeric value', 'Compute the result', or 'Evaluate to get answer'. ALWAYS compute the actual simplified symbolic/numerical answer explicitly (e.g. `$= \\\\sin(1) - 0 = \\\\sin(1) \\\\approx 0.8415$`).\n"
-            "- If asked for another question or an easier example, solve a brand-new problem (much simpler numbers/everyday analogy if easy/simpler was requested).\n"
+            "- 'latex' must be valid KaTeX math ONLY (NEVER put $ delimiters inside 'latex'; use \\\\text{...} for words).\n"
+            "- For Chemistry: write balanced chemical equations, rate/equilibrium laws, or IUPAC formulas in 'latex' using standard KaTeX like `6\\\\text{CO}_2 + 6\\\\text{H}_2\\\\text{O} \\\\rightarrow \\\\text{C}_6\\\\text{H}_{12}\\\\text{O}_6 + 6\\\\text{O}_2`, `\\\\text{N}_2 + 3\\\\text{H}_2 \\\\rightleftharpoons 2\\\\text{NH}_3`, `\\\\Delta H < 0` (avoid fragile bare commands without double-escaped JSON backslashes). Put stoichiometry, pH, molarity, or step-by-step reaction mechanisms in `solved_example`.\n"
+            "- For Biology: NEVER invent fake math formulas. Use 'latex' for the Core Biological Principle, Pathway Summary, or Key Ratio (e.g., `\\\\text{DNA} \\\\xrightarrow{\\\\text{Transcription}} \\\\text{mRNA} \\\\xrightarrow{\\\\text{Translation}} \\\\text{Protein}`, `\\\\text{Mitosis: } 2n \\\\rightarrow 2n + 2n`, or `\\\\text{Phenotypic Ratio} = 3 : 1`), put structure-function intuition in `concept_breakdown`, and put step-by-step stages, physiological pathways, or Punnett cross steps in `solved_example`.\n"
+            "- In JSON strings, ALWAYS double-escape EVERY LaTeX backslash (`\\\\frac`, `\\\\text{net}`, `\\\\rightarrow`, `\\\\rightleftharpoons`, `\\\\int_{0}^{1}`).\n"
+            "- Wrap EVERY mathematical or chemical expression inside `$...$` in `steps`, `problem`, `answer`, `note`, and `concept_breakdown`.\n"
+            "- ALWAYS include a clear `concept_breakdown` and a COMPLETE, concrete step-by-step `solved_example` (`problem`, 3-6 `steps`, `answer`). NEVER write placeholder steps like 'Simplify to obtain the final numeric value'.\n"
+            "- If asked for another question or an easier example, solve a brand-new problem.\n"
             "- Include 3 helpful follow_ups such as 'Solve another question' and 'Explain with an easier example'."
         )
         wants_another = _wants_another_question(transcript)
@@ -882,15 +911,8 @@ class VisualSidecar:
         with urllib.request.urlopen(req, timeout=self.llm_timeout_s) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         content = (body["choices"][0]["message"].get("content") or "").strip()  # [integration] null-safe
-        if content.startswith("```"):
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.DOTALL).strip()
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError:
-            # Rescue single-escaped LaTeX commands (`\int`, `\cos`, `\sin`, `\,`) inside JSON strings
-            repaired = re.sub(r'(?<!\\)\\(?![\\"/bfnrtu])', r'\\\\', content)
-            m = re.search(r"\{[\s\S]*\}", repaired)
-            return json.loads(m.group(0) if m else repaired)
+        sanitized = _sanitize_raw_json_latex(content)
+        return json.loads(sanitized)
 
     def _deterministic_fallback_card(self, transcript: str, topic: str) -> dict[str, Any]:
         lower = transcript.lower()
@@ -913,6 +935,43 @@ class VisualSidecar:
                     "difficulty": "medium",
                 },
             }
+
+        if any(k in lower for k in ("sn1", "sn2", "nucleophilic", "carbocation")):
+            return {
+                "card_type": "formula_card",
+                "title": "SN1 vs SN2 Nucleophilic Substitution",
+                "latex": r"\text{SN1: Rate} = k[\text{R-X}] \quad | \quad \text{SN2: Rate} = k[\text{R-X}][\text{Nu}^-]",
+                "highlight_term": r"[\text{R-X}]",
+                "note": "SN1 is a 2-step carbocation pathway (racemization); SN2 is a 1-step backside attack (inversion).",
+                "concept_breakdown": "In SN1, leaving group exits first to form a planar carbocation, so 3° substrates react fastest and polar protic solvents stabilize ions. In SN2, nucleophile attacks from 180° opposite side in one step, favoring less-hindered 1° substrates and giving Walden inversion.",
+                "solved_example": {
+                    "problem": "Compare reaction of $(R)\\text{-2-bromobutane}$ with $\\text{OH}^-$ (SN2) vs solvolysis in $\\text{H}_2\\text{O}$ (SN1) for $(CH_3)_3C\\text{Br}$.",
+                    "steps": [
+                        "For $(R)\\text{-2-bromobutane} + \\text{OH}^-$ in acetone: strong nucleophile attacks 180° opposite $-\\text{Br}$ in one concerted transition state.",
+                        "Result: $100\\%$ Walden inversion to $(S)\\text{-butan-2-ol}$ with $\\text{Rate} = k[\\text{R-Br}][\\text{OH}^-]$.",
+                        "For $(CH_3)_3C\\text{Br}$ ($3^\\circ$) in $\\text{H}_2\\text{O}$: steric bulk blocks backside attack; $\\text{Br}^-$ leaves first to give planar $(CH_3)_3C^+$ carbocation.",
+                        "Water attacks top and bottom equally, giving racemic $(CH_3)_3C\\text{-OH}$ with $\\text{Rate} = k[(CH_3)_3C\\text{Br}]$.",
+                    ],
+                    "answer": "SN2 flips configuration (inversion, $1^\\circ > 2^\\circ$); SN1 scrambles it (racemization, $3^\\circ > 2^\\circ$).",
+                    "difficulty": "medium",
+                },
+            }
+
+        if any(k in lower for k in ("chatelier", "equilibrium", "haber")):
+            return self._offline_classroom_variants("chemistry", _wants_easier_example(lower))[1]
+
+        if any(k in lower for k in ("ph ", " ph", "hcl", "naoh", "pka", "buffer", "molarity")) or topic == "chemistry":
+            return self._offline_classroom_variants("chemistry", _wants_easier_example(lower))[0]
+
+        if any(k in lower for k in ("mitosis", "meiosis", "photosynthesis", "mendel", "monohybrid", "punnett", "dna", "transcription")) or topic == "biology":
+            for v in self._offline_classroom_variants("biology", _wants_easier_example(lower)):
+                if ("mitosis" in lower or "meiosis" in lower) and "mitosis" in v["title"].lower():
+                    return v
+                if ("photosynthesis" in lower or "calvin" in lower) and "photosynthesis" in v["title"].lower():
+                    return v
+                if ("mendel" in lower or "monohybrid" in lower or "punnett" in lower) and "mendel" in v["title"].lower():
+                    return v
+            return self._offline_classroom_variants("biology", _wants_easier_example(lower))[0]
 
         # Classroom follow-up / example-only rotation when offline or LLM timed out.
         if _wants_another_question(lower) or _wants_easier_example(lower) or _wants_example_only(lower):
@@ -1041,6 +1100,102 @@ class VisualSidecar:
                             "Integrate: $[\\sin(u)]_{0}^{1} = \\sin(1) - \\sin(0) = \\sin(1) - 0 = \\sin(1)$.",
                         ],
                         "answer": "$\\sin(1) \\approx 0.8415$.",
+                        "difficulty": "easy",
+                    },
+                },
+            ]
+        if topic == "chemistry":
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "pH of Strong Acid & Aqueous Equilibrium",
+                    "latex": r"\text{pH} = -\log_{10}[\text{H}^+]",
+                    "highlight_term": r"[\text{H}^+]",
+                    "note": "Every $10\\times$ dilution of hydrogen ion concentration increases $\\text{pH}$ by $1$ unit.",
+                    "concept_breakdown": "Strong acids like $\\text{HCl}$ ionize $100\\%$ in water: $\\text{HCl}(aq) \\rightarrow \\text{H}^+(aq) + \\text{Cl}^-(aq)$. Taking $-\\log_{10}$ turns tiny exponential molarities ($10^{-3}\\text{ M}$) into clean numbers ($3$).",
+                    "solved_example": {
+                        "problem": "Calculate the $\\text{pH}$ of a $0.001\\text{ M}$ $\\text{HCl}$ solution at $25^\\circ\\text{C}$.",
+                        "steps": [
+                            "$\\text{HCl}$ dissociates completely: $[\\text{H}^+] = 0.001\\text{ M} = 10^{-3}\\text{ M}$.",
+                            "Apply formula: $\\text{pH} = -\\log_{10}(10^{-3})$.",
+                            "Evaluate log: $\\text{pH} = -(-3) = 3$.",
+                        ],
+                        "answer": "$\\text{pH} = 3$ (strongly acidic).",
+                        "difficulty": "easy",
+                    },
+                },
+                {
+                    "card_type": "formula_card",
+                    "title": "Le Chatelier Principle · Haber Process",
+                    "latex": r"\text{N}_2(g) + 3\text{H}_2(g) \rightleftharpoons 2\text{NH}_3(g), \quad \Delta H = -92.4\text{ kJ}",
+                    "highlight_term": r"\rightleftharpoons",
+                    "note": "Reversible systems shift to oppose any pressure, temperature, or concentration stress.",
+                    "concept_breakdown": "In ammonia synthesis, reactants have $4$ gas moles while products have $2$. High pressure pushes toward fewer moles ($\\text{NH}_3$), while moderate cooling favors the exothermic forward step.",
+                    "solved_example": {
+                        "problem": "Predict how $\\text{NH}_3$ yield changes when (a) pressure increases, (b) temperature drops, and (c) $\\text{N}_2$ is added.",
+                        "steps": [
+                            "Pressure $\\uparrow$: gas moles go $4 \\rightarrow 2$, so equilibrium shifts right toward fewer moles (more $\\text{NH}_3$).",
+                            "Temperature $\\downarrow$: forward reaction is exothermic ($\\Delta H < 0$), so cooling shifts equilibrium right to release heat.",
+                            "Add $\\text{N}_2$: excess reactant drives forward consumption until a new equilibrium ratio forms.",
+                        ],
+                        "answer": "High pressure, lower temperature, and added $\\text{N}_2$ all increase $\\text{NH}_3$ yield.",
+                        "difficulty": "medium",
+                    },
+                },
+            ]
+        if topic == "biology":
+            return [
+                {
+                    "card_type": "formula_card",
+                    "title": "Mitosis vs Meiosis Cell Division",
+                    "latex": r"\text{Mitosis: } 2n \rightarrow 2n + 2n \quad | \quad \text{Meiosis: } 2n \rightarrow 4 \times n",
+                    "highlight_term": r"4 \times n",
+                    "note": "Mitosis preserves diploid chromosome count ($2n$) for growth; meiosis halves it ($n$) for gametes.",
+                    "concept_breakdown": "Structure follows purpose: somatic repair needs exact diploid copies (one division, no crossing over), while sexual reproduction needs haploid gametes with genetic shuffling via pachytene crossing over.",
+                    "solved_example": {
+                        "problem": "Compare a human diploid cell ($2n = 46$) undergoing Mitosis vs Meiosis.",
+                        "steps": [
+                            "Interphase S-phase duplicates DNA in both ($46$ chromosomes become $92$ sister chromatids).",
+                            "Mitosis undergoes $1$ division (Prophase, Metaphase, Anaphase, Telophase) -> $2$ identical daughter cells, each $2n = 46$.",
+                            "Meiosis I separates homologous pairs after crossing over; Meiosis II splits sister chromatids -> $4$ genetically varied gametes, each $n = 23$.",
+                        ],
+                        "answer": "Mitosis: $2$ identical cells ($2n=46$); Meiosis: $4$ unique gametes ($n=23$).",
+                        "difficulty": "easy",
+                    },
+                },
+                {
+                    "card_type": "formula_card",
+                    "title": "Photosynthesis · Light & Dark Reactions",
+                    "latex": r"6\text{CO}_2 + 6\text{H}_2\text{O} \xrightarrow{\text{Light, Chlorophyll}} \text{C}_6\text{H}_{12}\text{O}_6 + 6\text{O}_2",
+                    "highlight_term": r"\text{Light, Chlorophyll}",
+                    "note": "Light reaction (thylakoid) charges energy carriers $\\text{ATP}$ + $\\text{NADPH}$; Calvin cycle (stroma) builds glucose.",
+                    "concept_breakdown": "Think of a two-part factory inside chloroplasts: solar panels in thylakoid membranes split water to release $\\text{O}_2$ and fill $\\text{ATP}$/$\\text{NADPH}$ batteries; the stroma uses those batteries to fix $\\text{CO}_2$ into sugar.",
+                    "solved_example": {
+                        "problem": "Trace how $1\\text{ glucose}$ molecule forms across Light Reaction and Calvin Cycle.",
+                        "steps": [
+                            "Light reaction (Thylakoid): chlorophyll absorbs photons, photolysis splits $\\text{H}_2\\text{O} \\rightarrow \\frac{1}{2}\\text{O}_2 + 2\\text{H}^+ + 2e^-$, making $\\text{ATP}$ and $\\text{NADPH}$.",
+                            "Carbon fixation (Stroma): RuBisCO attaches $\\text{CO}_2$ to $5\\text{-C}$ $\\text{RuBP}$ -> two $3\\text{-C}$ $\\text{3-PGA}$ molecules.",
+                            "Reduction & Regeneration: $\\text{ATP}$ and $\\text{NADPH}$ reduce $\\text{3-PGA}$ to $\\text{G3P}$; two $\\text{G3P}$ ($6$ carbons) form glucose while the rest regenerates $\\text{RuBP}$.",
+                        ],
+                        "answer": "Light reaction supplies $\\text{O}_2 + \\text{ATP} + \\text{NADPH}$; Calvin cycle fixes $6\\text{ CO}_2$ into $\\text{C}_6\\text{H}_{12}\\text{O}_6$.",
+                        "difficulty": "medium",
+                    },
+                },
+                {
+                    "card_type": "formula_card",
+                    "title": "Mendel Monohybrid Cross (3:1 Ratio)",
+                    "latex": r"\text{F}_1: Tt \times Tt \rightarrow 1\,TT : 2\,Tt : 1\,tt \quad (\text{Phenotype } 3 : 1)",
+                    "highlight_term": r"3 : 1",
+                    "note": "Recessive trait reappears cleanly in $25\\%$ of $\\text{F}_2$ offspring by Law of Segregation.",
+                    "concept_breakdown": "Each hybrid parent ($Tt$) makes $50\\%$ $T$ and $50\\%$ $t$ gametes during meiosis. Because dominant allele $T$ masks $t$ whenever present, three out of four Punnett boxes show the tall phenotype.",
+                    "solved_example": {
+                        "problem": "Cross pure tall pea ($TT$) with pure dwarf ($tt$), then self-cross $\\text{F}_1$ ($Tt \\times Tt$). Find $\\text{F}_2$ ratios.",
+                        "steps": [
+                            "$\\text{P}$ gametes: $T$ from tall, $t$ from dwarf -> all $\\text{F}_1$ plants are heterozygous tall ($Tt$).",
+                            "Self-cross $Tt \\times Tt$: each parent produces gametes $T$ ($0.5$) and $t$ ($0.5$).",
+                            "Punnett grid outcomes: $TT$ (tall, $1/4$), $Tt$ (tall, $1/4$), $tT$ (tall, $1/4$), $tt$ (dwarf, $1/4$).",
+                        ],
+                        "answer": "Genotypic ratio $1\\,TT : 2\\,Tt : 1\\,tt$; Phenotypic ratio $3\\text{ Tall} : 1\\text{ Dwarf}$.",
                         "difficulty": "easy",
                     },
                 },

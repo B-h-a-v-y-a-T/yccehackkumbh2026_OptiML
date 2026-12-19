@@ -82,12 +82,23 @@ _CURATED_MODULES: list[tuple[str, str, str, list[str]]] = [
     (
         "NCERT",
         "Chemistry",
-        "NCERT Class 11-12 Chemistry • Thermodynamics, Equilibrium & Kinetics",
+        "NCERT Class 11-12 Chemistry • Thermodynamics, Equilibrium, Acids & pH",
         [
             "First law of thermodynamics expresses energy conservation: delta U = q + w. Enthalpy H = U + PV measures heat exchange at constant pressure. Gibbs free energy G = H - TS determines spontaneity: delta G < 0 indicates a spontaneous reaction at constant temperature and pressure.",
-            "Chemical equilibrium occurs when forward and reverse reaction rates become equal. Le Chatelier's principle predicts that disturbing concentration, pressure, or temperature shifts equilibrium to counteract the change. pH = -log10[H+] measures acidity in aqueous solutions.",
+            "Chemical equilibrium occurs when forward and reverse reaction rates become equal. Le Chatelier's principle predicts that disturbing concentration, pressure, or temperature shifts equilibrium to counteract the change. In the Haber process N2(g) + 3H2(g) <-> 2NH3(g) (exothermic, delta H = -92.4 kJ), increasing pressure shifts equilibrium toward fewer gas moles (more NH3), and moderate cooling favors ammonia formation.",
+            "pH = -log10[H+] measures acidity in aqueous solutions at 25 degrees C where pH + pOH = 14. Strong acids like HCl and HNO3 dissociate 100%: for 0.001 M HCl (10^-3 M), [H+] = 10^-3 M so pH = -log10(10^-3) = 3. Weak acid buffers obey Henderson-Hasselbalch: pH = pKa + log([A-]/[HA]).",
+            "Stoichiometry & mole concept: molarity M = moles of solute / volume in liters, molality m = moles / kg solvent, and limiting reagent runs out first to cap theoretical yield. Ideal gas equation PV = nRT relates pressure, volume, moles, and temperature.",
             "In electrochemistry, standard cell potential E_cell = E_cathode - E_anode and Nernst equation relates cell EMF to reaction quotient Q: E = E0 - (RT/nF) ln Q. Faraday's laws link electric charge passed to mass deposited at electrodes.",
-            "Chemical kinetics studies reaction rates and activation energy E_a via the Arrhenius equation k = A * exp(-E_a / RT). A first-order reaction has constant half-life t_1/2 = 0.693 / k independent of initial reactant concentration. SN1 reactions proceed via carbocation intermediates with racemization, whereas SN2 is a concerted backside attack with inversion.",
+        ],
+    ),
+    (
+        "NCERT",
+        "Chemistry",
+        "NCERT Class 11-12 Chemistry • Organic Mechanisms, Bonding & Kinetics",
+        [
+            "SN1 vs SN2 nucleophilic substitution: SN1 is a two-step unimolecular reaction proceeding via a planar carbocation intermediate, giving Rate = k[R-X], 3 degree > 2 degree > 1 degree reactivity, racemization, and stabilization by polar protic solvents. SN2 is a one-step concerted bimolecular backside attack by a strong nucleophile, giving Rate = k[R-X][Nu-], 1 degree > 2 degree > 3 degree reactivity, complete Walden inversion of configuration, and preference for polar aprotic solvents like DMSO or acetone.",
+            "Organic electronic effects & stereochemistry: resonance delocalizes pi electrons, inductive effect (-I/+I) shifts sigma density, and hyperconjugation stabilizes carbocations and alkenes. Chirality occurs at asymmetric sp3 carbons with four different groups giving non-superimposable enantiomers. Markovnikov's rule states H+ adds to the alkene carbon with more hydrogens so the more stable carbocation forms.",
+            "Chemical kinetics & periodic bonding: Arrhenius equation k = A exp(-E_a / RT) links temperature and activation energy; first-order half-life t_1/2 = 0.693/k is constant. Hybridization (sp linear 180 deg, sp2 trigonal planar 120 deg, sp3 tetrahedral 109.5 deg) and VSEPR shapes explain molecular geometry; periodic trends show electronegativity and ionization enthalpy generally rise across a period and fall down a group.",
         ],
     ),
     (
@@ -147,10 +158,14 @@ _CURATED_MODULES: list[tuple[str, str, str, list[str]]] = [
     (
         "NCERT",
         "Biology",
-        "NCERT Class 11-12 Biology • Cell, Genetics & Physiology",
+        "NCERT Class 11-12 Biology • Cell Division, Photosynthesis, Genetics & Physiology",
         [
-            "Mitochondria synthesize ATP via oxidative phosphorylation, while chloroplasts perform photosynthesis in thylakoid membranes (light reactions) and stroma (Calvin cycle). Mitosis produces two genetically identical diploid daughter cells; meiosis produces four haploid gametes with crossing over.",
-            "DNA replication is semiconservative, catalyzed by DNA polymerase in the 5' to 3' direction with leading and lagging Okazaki strands. Central dogma of molecular biology flows from DNA transcription to mRNA and translation at ribosomes. Mendel's laws of segregation and independent assortment govern inheritance.",
+            "Mitosis vs Meiosis: Mitosis is equational cell division (2n -> 2n + 2n) producing two genetically identical diploid daughter cells across Prophase, Metaphase, Anaphase, and Telophase for growth and tissue repair. Meiosis (2n -> 4 haploid gametes n) has two divisions: Meiosis I pairs homologous chromosomes and performs pachytene crossing over for genetic variation, then Meiosis II separates sister chromatids into four unique haploid gametes.",
+            "Photosynthesis Light Reaction & Dark Reaction (Calvin Cycle): In chloroplast thylakoid membranes, chlorophyll absorbs light to drive photolysis of water (2 H2O -> O2 + 4H+ + 4e-) and generate ATP and NADPH. In the dark reaction (Calvin cycle in the stroma), enzyme RuBisCO fixes CO2 onto RuBP, and ATP + NADPH reduce 3-PGA to G3P to synthesize glucose: 6 CO2 + 6 H2O -> C6H12O6 + 6 O2.",
+            "Cellular respiration & organelles: Glycolysis in cytoplasm converts 6-carbon glucose into two pyruvate molecules, followed by the Krebs cycle and oxidative phosphorylation inside mitochondria to generate ATP. Osmosis moves water across selectively permeable membranes; ribosomes synthesize proteins.",
+            "Mendelian Genetics, Monohybrid & Dihybrid Cross: Mendel's monohybrid cross between pure tall (TT) and pure dwarf (tt) pea plants yields F1 heterozygotes (Tt), and self-crossing F1 (Tt x Tt) produces F2 genotypic ratio 1 TT : 2 Tt : 1 tt and F2 phenotypic ratio 3 tall : 1 dwarf via the Law of Segregation. Dihybrid crosses yield 9:3:3:1 via Independent Assortment of homozygous and heterozygous alleles.",
+            "Molecular Biology & Biotechnology: DNA replication is semiconservative, catalyzed by DNA polymerase 5' to 3' with leading and lagging Okazaki fragments. The Central Dogma flows from DNA transcription to mRNA and ribosome translation into protein. Restriction enzymes, PCR amplification, and CRISPR-Cas9 enable targeted genetic engineering.",
+            "Human Physiology & Ecology: Nephron ultrafiltration and selective reabsorption maintain homeostasis in kidneys; heart ventricles drive double circulation; alveoli exchange O2 and CO2 with hemoglobin; synapses transmit nerve impulses across neurons. Ecological pyramids and trophic food webs transfer roughly 10% energy between levels.",
         ],
     ),
     (
@@ -159,9 +174,11 @@ _CURATED_MODULES: list[tuple[str, str, str, list[str]]] = [
         "NCERT & ExamBench • Hindi, Marathi & Tamil STEM Bridge",
         [
             "डाइकस्ट्रा एल्गोरिदम (Dijkstra's algorithm) ग्राफ में सबसे छोटा रास्ता (shortest path) निकालने के लिए बाइनरी मिन-हीप (min-heap priority queue) का उपयोग करता है। नेगेटिव एज वेट (negative edge weights) होने पर डाइकस्ट्रा फेल हो जाता है, तब बेलमन-फोर्ड (Bellman-Ford) उपयोग होता है। बाइनरी सर्च (binary search), डायनामिक प्रोग्रामिंग (dynamic programming), रिकर्शन (recursion), स्टैक और क्यू प्रमुख कंप्यूटर साइंस एल्गोरिदम हैं।",
-            "किरचॉफ का वोल्टेज नियम (KVL) और करंट नियम (KCL) ऊर्जा और आवेश संरक्षण पर आधारित हैं। ओम का नियम (Ohm's law) V = I R है। आरसी सर्किट (RC circuit) में टाइम कांस्टेंट tau = R C होता है। मैट्रिक्स, डिटरमिनेंट (determinant), आइगनवैल्यू (eigenvalue), अवकलन (derivative), समाकलन (integral) और न्यूटन के गति के नियम (Newton's laws) मुख्य विज्ञान और गणित विषय हैं।",
-            "किरचॉफचा व्होल्टेज नियम (KVL) आणि करंट नियम (KCL), ओहमचा नियम (Ohm's law), डाइकस्ट्रा अल्गोरिदम, डायनॅमिक प्रोग्रॅमिंग, बायनरी सर्च, मॅट्रिक्स, आयगनव्हॅल्यू (eigenvalue), डेरिव्हेटिव्ह आणि इंटिग्रेशन हे महत्त्वाचे विज्ञान, गणित आणि संगणकशास्त्र विषय आहेत.",
-            "ஓம் விதி (Ohm's law V = I R), கிர்காஃப் மின்னழுத்த மற்றும் மின்னோட்ட விதிகள் (KVL KCL), டைக்ஸ்ட்ரா அல்காரிதம் (Dijkstra algorithm), பைனரி தேடல் (binary search), டைனமிக் புரோகிராமிங் (dynamic programming), அணி மற்றும் ஐகன் மதிப்பு (eigenvalue), வகைக்கெழு மற்றும் தொகைக்கெழு (derivative and integral) ஆகியவை முக்கிய STEM பாடங்கள் ஆகும்.",
+            "किरचॉफ का वोल्टेज नियम (KVL) और करंट नियम (KCL) ऊर्जा और आवेश संरक्षण पर आधारित हैं। ओम का नियम (Ohm's law) V = I R है। मैट्रिक्स, डिटरमिनेंट (determinant), आइगनवैल्यू (eigenvalue), अवकलन (derivative), समाकलन (integral) और न्यूटन के गति के नियम (Newton's laws) मुख्य भौतिकी और गणित विषय हैं।",
+            "रसायन विज्ञान (Chemistry) में SN1 और SN2 अभिक्रिया (reaction mechanism), pH मान गणना (-log[H+]), ली शातेलिए सिद्धांत (Le Chatelier principle) और हैबर प्रक्रिया (Haber process N2 + 3H2 <-> 2NH3), एन्थैल्पी, गिब्स ऊर्जा और संकरण (hybridization) प्रमुख NCERT और JEE/NEET विषय हैं।",
+            "जीव विज्ञान (Biology) में माइटोसिस और मियोसिस (mitosis meiosis cell division), प्रकाश संश्लेषण की लाइट और डार्क रिएक्शन (photosynthesis Calvin cycle), मेंडल का मोनोहाइब्रिड क्रॉस (Mendel monohybrid cross 3:1 ratio), डीएनए प्रतिकृती (DNA replication), ट्रांसक्रिप्शन और नेफ्रॉन मुख्य NCERT और NEET विषय हैं।",
+            "रसायनशास्त्र (Chemistry) आणि जीवशास्त्र (Biology) मध्ये SN1/SN2 अभिक्रिया, pH गणना, ली शातेलिए नियम, पेशी विभाजन (mitosis meiosis), प्रकाश संश्लेषण (photosynthesis) आणि मेंडेलचा आनुवंशिक नियम (Mendel cross 3:1 ratio) महत्त्वाचे विज्ञान विषय आहेत.",
+            "வேதியியல் மற்றும் உயிரியலில் SN1 SN2 வினைகள், pH கணக்கீடு, லீ சாட்லியர் கொள்கை, மைட்டாசிஸ் மியாசிஸ் செல் பிரிவு, ஒளிச்சேர்க்கை மற்றும் மெண்டலின் மரபியல் விதிகள் முக்கிய STEM பாடங்கள் ஆகும்.",
         ],
     ),
 ]
@@ -182,8 +199,8 @@ def _chunk_words(text: str, min_words: int = 150, max_words: int = 230) -> list[
     return chunks
 
 
-def build_quick_seed_records(target_count: int = 300) -> list[dict[str, Any]]:
-    """Expand curated NCERT + ExamBench STEM modules into ~300 clean passages."""
+def build_quick_seed_records(target_count: int = 360) -> list[dict[str, Any]]:
+    """Expand curated NCERT + ExamBench STEM modules evenly across Physics, Chem, Bio, Math & CS."""
     base_records: list[dict[str, Any]] = []
     idx = 0
     for source, subject, chapter, paras in _CURATED_MODULES:
@@ -212,6 +229,8 @@ def build_quick_seed_records(target_count: int = 300) -> list[dict[str, Any]]:
                 "circuits": "Physics",
                 "linear_algebra": "Mathematics",
                 "calculus": "Physics",
+                "chemistry": "Chemistry",
+                "biology": "Biology",
             }
             text = (
                 f"{q['topic']} ({q['subtopic']}): {q['prompt']} "
@@ -229,13 +248,24 @@ def build_quick_seed_records(target_count: int = 300) -> list[dict[str, Any]]:
     except Exception:
         pass
 
-    # Combine adjacent short concepts into 150-230 word passages until we reach target_count.
+    # Group by subject and pad round-robin so Chemistry & Biology never get starved out by larger packs.
+    by_subject: dict[str, list[dict[str, Any]]] = {}
+    for rec in base_records:
+        by_subject.setdefault(rec["subject"], []).append(rec)
+
     records = list(base_records)
-    pair_i = 0
-    while len(records) < target_count and base_records:
-        a = base_records[pair_i % len(base_records)]
-        b = base_records[(pair_i + 1) % len(base_records)]
-        if a["subject"] == b["subject"] and a["id"] != b["id"]:
+    subjects = list(by_subject.keys())
+    subj_cursor = {s: 0 for s in subjects}
+    s_i = 0
+    while len(records) < target_count and subjects:
+        subj = subjects[s_i % len(subjects)]
+        s_i += 1
+        bucket = by_subject[subj]
+        cur = subj_cursor[subj]
+        subj_cursor[subj] += 1
+        a = bucket[cur % len(bucket)]
+        b = bucket[(cur + 1) % len(bucket)]
+        if a["id"] != b["id"]:
             merged = f"{a['text']} {b['text']}"
             for chunk in _chunk_words(merged, 150, 230):
                 idx += 1
@@ -261,7 +291,6 @@ def build_quick_seed_records(target_count: int = 300) -> list[dict[str, Any]]:
                     "text": a["text"],
                 }
             )
-        pair_i += 1
     return records[:target_count]
 
 
@@ -338,7 +367,12 @@ def load_hf_datasets(max_exambench: int = 10000) -> list[dict[str, Any]]:
 
         try:
             eb = load_dataset("169Pi/exambench", split="train", streaming=True)
-            stem_kw = ("physics", "chem", "math", "algorith", "circuit", "computer", "calc", "bio", "jee", "gate", "neet", "science")
+            stem_kw = (
+                "physics", "chem", "organic", "inorganic", "stoichi", "equilibri",
+                "math", "algorith", "circuit", "computer", "calc", "bio", "botany",
+                "zoology", "genetic", "cell", "physiolog", "ecolog", "biotech",
+                "jee", "gate", "neet", "ncert", "science",
+            )
             taken = 0
             for i, row in enumerate(eb):
                 if taken >= max_exambench or i >= max_exambench * 3:
@@ -424,7 +458,7 @@ def main() -> None:
     if args.full:
         records = load_hf_datasets(max_exambench=args.max_exambench)
     else:
-        records = build_quick_seed_records(300)
+        records = build_quick_seed_records(360)
 
     build_index(records)
 

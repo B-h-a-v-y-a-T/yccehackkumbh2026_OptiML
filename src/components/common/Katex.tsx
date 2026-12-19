@@ -1,4 +1,5 @@
 import katex from 'katex';
+import 'katex/contrib/mhchem';
 import { memo, useMemo } from 'react';
 import { cleanLatexExpr } from '../../lib/mathText';
 
@@ -8,7 +9,26 @@ interface Props {
   className?: string;
 }
 
-/** Renders KaTeX to HTML. `\htmlClass{vs-hl}{…}` spotlights a term. */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function fallbackCeToStandardLatex(expr: string): string {
+  return expr
+    .replace(/\\ce\{([^{}]+)\}/g, (_m, inner: string) => {
+      const converted = inner
+        .replace(/<=>|<->/g, ' \\rightleftharpoons ')
+        .replace(/->/g, ' \\rightarrow ')
+        .replace(/([A-Za-z\)])(\d+)/g, '$1_{$2}');
+      return converted;
+    })
+    .replace(/\\pu\{([^{}]+)\}/g, '$1');
+}
+
+/** Renders KaTeX to HTML (with mhchem chemistry support & error-safe fallback). */
 export const Katex = memo(function Katex({ latex, display = true, className }: Props) {
   const html = useMemo(() => {
     let clean = cleanLatexExpr(latex);
@@ -30,13 +50,22 @@ export const Katex = memo(function Katex({ latex, display = true, className }: P
         .replace(/\\text\{\}/g, '')
         .trim();
     }
-    return katex.renderToString(clean, {
+    const opts = {
       displayMode: display,
       throwOnError: false,
       strict: false,
-      output: 'html',
-      trust: (ctx) => ctx.command === '\\htmlClass',
-    });
+      output: 'html' as const,
+      trust: (ctx: { command: string }) => ctx.command === '\\htmlClass',
+    };
+    try {
+      return katex.renderToString(clean, opts);
+    } catch {
+      try {
+        return katex.renderToString(fallbackCeToStandardLatex(clean), opts);
+      } catch {
+        return `<span>${escapeHtml(clean)}</span>`;
+      }
+    }
   }, [latex, display]);
   return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 });

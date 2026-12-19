@@ -99,11 +99,22 @@ const LATEX_CMD_PREFIXES = new Set([
   'to',
   'rightarrow',
   'leftarrow',
+  'longrightarrow',
+  'longleftarrow',
+  'rightleftharpoons',
+  'leftrightharpoons',
+  'xrightarrow',
+  'xleftarrow',
+  'uparrow',
+  'downarrow',
   'Rightarrow',
   'Leftarrow',
   'leftrightarrow',
   'Leftrightarrow',
   'mapsto',
+  'ce',
+  'pu',
+  'degree',
   'infty',
   'partial',
   'nabla',
@@ -168,7 +179,8 @@ export function cleanLatexExpr(raw: string): string {
     // eslint-disable-next-line no-control-regex
     .replace(/\x0d(?=[a-zA-Z])/g, '\\r')
     // eslint-disable-next-line no-control-regex
-    .replace(/\x09(?=ext|imes|heta|an|au|ilde|riangle|o\b|op\b)/g, '\\t');
+    .replace(/\x09(?=ext|imes|heta|an|au|ilde|riangle|o\b|op\b)/g, '\\t')
+    .replace(/\n(?=(?:abla|eq\b|u\b|ot\b))/g, '\\n');
 
   // Collapse accidentally double-escaped LaTeX commands (`\\int`, `\\frac`, `\\,`) without touching matrix `\\ `
   s = s.replace(/\\\\([a-zA-Z]{2,}|[,;!:])/g, (m, cmd: string) => {
