@@ -53,8 +53,10 @@ import config  # noqa: E402
 from core import events  # noqa: E402
 from core import voice_lock as vl  # noqa: E402
 from core.session import VoiceSession  # noqa: E402
+from core.terminator_mode import merge_terminator_keyterms  # noqa: E402
 from hooks import stem_sidecar  # noqa: E402
 from turn_controller import (  # noqa: E402
+    AdaptiveUserTurnStopStrategy,
     ContextShaper,
     GuardedUserTurnStartStrategy,
     LatencyObserver,
@@ -220,18 +222,20 @@ def build_turn_strategies(mode: str = "cloud", session: VoiceSession | None = No
             start = [GuardedUserTurnStartStrategy(session)]
         else:
             start = [VADUserTurnStartStrategy()]
-        return UserTurnStrategies(
-            start=start,
-            stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=stop_timeout)],
-        )
-    # STT_ENDPOINTING=vad: Sarvam server VAD proposes the turn boundaries.
-    if config.NOISY_HALL_MIN_WORDS_MODE:
-        start = [MinWordsUserTurnStartStrategy(min_words=2, use_interim=True)]
-    elif os.getenv("BARGE_IN_START", "external").lower() == "local_vad":
-        start = [VADUserTurnStartStrategy()]
+        normal_stop = SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=stop_timeout)
     else:
-        start = [ExternalUserTurnStartStrategy(enable_interruptions=True)]
-    return UserTurnStrategies(start=start, stop=[ExternalUserTurnStopStrategy(timeout=stop_timeout)])
+        # STT_ENDPOINTING=vad: Sarvam server VAD proposes the turn boundaries.
+        if config.NOISY_HALL_MIN_WORDS_MODE:
+            start = [MinWordsUserTurnStartStrategy(min_words=2, use_interim=True)]
+        elif os.getenv("BARGE_IN_START", "external").lower() == "local_vad":
+            start = [VADUserTurnStartStrategy()]
+        else:
+            start = [ExternalUserTurnStartStrategy(enable_interruptions=True)]
+        normal_stop = ExternalUserTurnStopStrategy(timeout=stop_timeout)
+
+    if session is not None:
+        return UserTurnStrategies(start=start, stop=[AdaptiveUserTurnStopStrategy(session, normal_stop)])
+    return UserTurnStrategies(start=start, stop=[normal_stop])
 
 
 def build_cloud_services(session: VoiceSession):
@@ -252,6 +256,7 @@ def build_cloud_services(session: VoiceSession):
         endpointing=config.STT_ENDPOINTING,
         sample_rate=config.SAMPLE_RATE,
         on_event=on_stt_event,
+        session=session,
         settings=SarvamLiveKeytermSTTService.Settings(
             model=config.STT_MODEL,  # "saaras:v4" (never "-realtime")
             language=None,  # per-turn auto language ID
@@ -334,6 +339,7 @@ async def run_bot(transport, runner_args: RunnerArguments):
         update_keyterms=update_keyterms,
         tts_voice_for_lang=tts_voice_for_lang,
         brain=brain,
+        request_speech_end=getattr(stt, "force_speech_end", None),
     )
 
     context = LLMContext()
@@ -372,6 +378,25 @@ async def run_bot(transport, runner_args: RunnerArguments):
         await session.emit_telemetry(wake_event=f"MODE_PENDING_{new_mode.upper()}")
 
     gate.on_set_mode = on_set_mode
+
+    async def on_set_terminator_mode(enabled: bool):
+        if enabled:
+            # Close any stale Standard Mode turn already open in user_agg so
+            # Pipecat's watchdog never fires _maybe_recover_empty_user_turn.
+            ctrl = getattr(user_agg, "_user_turn_controller", None)
+            if ctrl is not None and getattr(ctrl, "_user_turn", False):
+                ctrl._user_turn = False
+                ctrl._user_turn_start_decisions.clear()
+                ctrl._user_turn_stop_decisions.clear()
+                ctrl._user_turn_stop_timeout_event.set()
+            await user_agg.reset()
+        base = session.base_keyterms or session.active_keyterms
+        target = merge_terminator_keyterms(base, enabled=enabled)
+        applied = await update_keyterms(target)
+        session.active_keyterms = merge_terminator_keyterms(applied, enabled=enabled)
+        await session.emit(events.keyterms_update_event(session.turn_id, "terminator", session.active_keyterms))
+
+    gate.on_set_terminator_mode = on_set_terminator_mode
 
     async def on_export_notes():
         await session.emit(events.lecture_notes_event(session.turn_id, brain.export_lecture_notes()))

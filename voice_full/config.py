@@ -68,6 +68,10 @@ EARCON_DIR: Path = ROOT / "assets"
 
 SLEEP_PHRASES: tuple[str, ...] = (
     "bye edi",
+    "bye bye edi",
+    "bye addy",
+    "bye adi",
+    "goodbye edi",
     "sleep edi",
     "stop session",
     "pause edi",
@@ -110,10 +114,17 @@ TURN_STOP_TIMEOUT_S: float = _float("TURN_STOP_TIMEOUT_S", 0.3)  # resume window
 # Safety net only. 1.5 s fired before slow STT finals (up to 2.3 s seen) and broke turns.
 USER_TURN_STOP_TIMEOUT_S: float = _float("USER_TURN_STOP_TIMEOUT_S", 4.0)
 VAD_THRESHOLD: float = _float("VAD_THRESHOLD", 0.7)  # Silero confidence; 0.5 fired on room chatter
-VAD_MIN_SPEECH_MS: int = _int("VAD_MIN_SPEECH_MS", 300)
+VAD_MIN_SPEECH_MS: int = _int("VAD_MIN_SPEECH_MS", 120)
 VAD_MIN_VOLUME: float = _float("VAD_MIN_VOLUME", 0.7)  # ignore distant/quiet voices
 CONTEXT_MAX_MESSAGES: int = _int("CONTEXT_MAX_MESSAGES", 12)
 VAD_SILENCE_MS: int = _int("VAD_SILENCE_MS", 400)  # + 0.3 s resume window keeps split phrases in one turn
+
+# ---------------------------------------------------------------- terminator ("done") mode
+TERMINATOR_MODE_DEFAULT: bool = _bool("TERMINATOR_MODE_DEFAULT", False)
+TERMINATOR_MAX_TURN_SECONDS: float = _float("TERMINATOR_MAX_TURN_SECONDS", 180.0)
+TERMINATOR_WARN_BEFORE_SECONDS: float = _float("TERMINATOR_WARN_BEFORE_SECONDS", 15.0)
+TERMINATOR_CONFIRM_S: float = _float("TERMINATOR_CONFIRM_S", 0.0)
+TERMINATOR_COMMIT_FINAL_WAIT_S: float = _float("TERMINATOR_COMMIT_FINAL_WAIT_S", 0.4)
 
 # ---------------------------------------------------------------- Sarvam models
 STT_MODEL: str = "saaras:v4"

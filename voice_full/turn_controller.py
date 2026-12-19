@@ -8,14 +8,19 @@ LatencyObserver is attached to the PipelineWorker (sees every frame hop).
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    CancelFrame,
+    DataFrame,
+    EndFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -29,16 +34,19 @@ from pipecat.frames.frames import (
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor, FrameProcessorSetup
 from pipecat.turns.user_start import BaseUserTurnStartStrategy
+from pipecat.turns.user_stop import BaseUserTurnStopStrategy
 from pipecat.utils.text.word_count import count_spoken_words
 
 import config
 from core import events
 from core.session import VoiceSession
 from core.lang_detect import detect_language_evidence, detect_reply_language, reply_directive
+from core.terminator_mode import extract_terminator, merge_terminator_keyterms
 from core.text_utils import (
     is_filler_only,
     is_meaningful_transcript,
@@ -49,12 +57,12 @@ from core.text_utils import (
 from hooks import stem_sidecar
 from language_router import needs_socket_switch, resolve_tts_language
 
-_DIRECTIVE_RE = re.compile(r"(?:\s*\[(?:Reply language|Tutor mode):[^\]]*\])+\s*$")
+_DIRECTIVE_RE = re.compile(r"(?:\s*\[(?:Reply language|Tutor mode|Terminator mode):[^\]]*\])+\s*$")
 # Per-turn tags are always appended as "\n[Reply language: ...]" (+ "\n[Tutor mode: ...]").
 # Cut from the first tag to the end: the Tutor-mode text can itself contain "]"
 # (LaTeX in a whiteboard problem), which defeats the regex above and lets stale
 # topic / whiteboard hints pile up in the history.
-_TAG_START_RE = re.compile(r"\s*\[(?:Reply language|Tutor mode):", re.IGNORECASE)
+_TAG_START_RE = re.compile(r"\s*\[(?:Reply language|Tutor mode|Terminator mode):", re.IGNORECASE)
 # An interrupted turn shorter than this is treated as the first half of the
 # same question ("Newton's..." + "...second law") and merged; anything longer
 # was a separate question the student abandoned by barging in.
@@ -68,6 +76,24 @@ def strip_turn_tags(text: str) -> str:
     return _DIRECTIVE_RE.sub("", text).strip()
 
 
+_TERMINATOR_DIRECTIVE = (
+    "[Terminator mode: the student may stutter, repeat words, or pause. "
+    "Silently look past repetitions and disfluencies, never comment on them, and reply calmly and warmly.]"
+)
+
+
+@dataclass
+class TerminatorCommitSignalFrame(DataFrame):
+    """Downstream control signal intercepted directly by TranscriptGuard."""
+
+    reason: str = "manual_button"  # "manual_button" | "max_timeout"
+
+
+@dataclass
+class TerminatorCancelSignalFrame(DataFrame):
+    """Downstream control signal intercepted directly by TranscriptGuard to discard draft."""
+
+
 def lang_str(lang: Any) -> str | None:
     if lang is None:
         return None
@@ -75,7 +101,12 @@ def lang_str(lang: Any) -> str | None:
 
 
 class TranscriptGuard(FrameProcessor):
-    """Filters noise transcripts, catches sleep intent, fires the isolated sidecar."""
+    """Filters noise transcripts, catches sleep intent, fires the isolated sidecar.
+
+    In Terminator ("Done") Mode, holds finalized chunks inside `session.terminator_draft`
+    and swallows them before `user_agg`, so it is impossible for the LLM to fire until
+    "Done" / Space / 180 s timeout executes one atomic commit.
+    """
 
     def __init__(
         self,
@@ -85,6 +116,11 @@ class TranscriptGuard(FrameProcessor):
         update_keyterms: Callable[[list[str]], Awaitable[list[str]]],
         tts_voice_for_lang: Callable[[str], str | None] | None = None,
         brain: "stem_sidecar.StemBrainBridge | None" = None,
+        request_speech_end: Callable[[], Awaitable[None]] | None = None,
+        confirm_s: float | None = None,
+        max_turn_s: float | None = None,
+        warn_before_s: float | None = None,
+        commit_final_wait_s: float | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -93,16 +129,190 @@ class TranscriptGuard(FrameProcessor):
         self._go_to_sleep = go_to_sleep
         self._update_keyterms = update_keyterms
         self._tts_voice_for_lang = tts_voice_for_lang
+        self._request_speech_end = request_speech_end
+        self._confirm_s = confirm_s
+        self._max_turn_s = max_turn_s
+        self._warn_before_s = warn_before_s
+        self._commit_final_wait_s = commit_final_wait_s
         self._tts_lang = config.TTS_LANGUAGE
         self._last_epoch_seen = -1
         self.dropped_noise_transcripts = 0
         self.voice_blocked_transcripts = 0
 
+        # Terminator Mode timers & coordination (owned exclusively here).
+        self._confirm_task: asyncio.Task | None = None
+        self._confirm_started_at: float = 0.0
+        self._confirm_source_norm: str = ""
+        self._confirm_trigger_norm: str = ""
+        self._safety_task: asyncio.Task | None = None
+        self._manual_commit_task: asyncio.Task | None = None
+        self._final_arrived_event = asyncio.Event()
+        self._waiting_for_final = False
+        self._draft_turn_opened = False
+
+    def _eff_confirm_s(self) -> float:
+        return config.TERMINATOR_CONFIRM_S if self._confirm_s is None else self._confirm_s
+
+    def _eff_max_turn_s(self) -> float:
+        return config.TERMINATOR_MAX_TURN_SECONDS if self._max_turn_s is None else self._max_turn_s
+
+    def _eff_warn_before_s(self) -> float:
+        return config.TERMINATOR_WARN_BEFORE_SECONDS if self._warn_before_s is None else self._warn_before_s
+
+    def _eff_final_wait_s(self) -> float:
+        return config.TERMINATOR_COMMIT_FINAL_WAIT_S if self._commit_final_wait_s is None else self._commit_final_wait_s
+
+    def _spawn_timer(self, coro, name: str) -> asyncio.Task:
+        tm = getattr(self, "_task_manager", None)
+        if tm is not None:
+            return tm.create_task(coro, name)
+        return asyncio.get_running_loop().create_task(coro, name=name)
+
+    async def _cancel_timer(self, task: asyncio.Task | None) -> None:
+        if task is None or task is asyncio.current_task():
+            return
+        tm = getattr(self, "_task_manager", None)
+        if tm is not None:
+            await tm.cancel_task(task)
+        elif not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def _cancel_confirm(self) -> None:
+        t = self._confirm_task
+        self._confirm_task = None
+        self._confirm_started_at = 0.0
+        self._confirm_source_norm = ""
+        self._confirm_trigger_norm = ""
+        await self._cancel_timer(t)
+
+    def _is_stale_confirm_interim(self, text: str) -> bool:
+        """True if an InterimTranscriptionFrame just repeats the trigger/final we already saw."""
+        norm = " ".join((text or "").casefold().strip(".,!?:;।॥…-—–\"'“”‘’ ").split())
+        if not norm:
+            return True
+        if self._confirm_trigger_norm and norm == self._confirm_trigger_norm:
+            return True
+        if self._confirm_source_norm and (
+            norm == self._confirm_source_norm or self._confirm_source_norm.startswith(norm)
+        ):
+            return True
+        return False
+
+    async def _cancel_safety(self) -> None:
+        t = self._safety_task
+        self._safety_task = None
+        await self._cancel_timer(t)
+
+    async def _cancel_manual_commit(self) -> None:
+        t = self._manual_commit_task
+        self._manual_commit_task = None
+        await self._cancel_timer(t)
+
+    async def cancel_terminator_timers(self) -> None:
+        await self._cancel_confirm()
+        await self._cancel_safety()
+        await self._cancel_manual_commit()
+        self._waiting_for_final = False
+
+    def _ensure_safety_timer(self) -> None:
+        if self._safety_task is None or self._safety_task.done():
+            self._safety_task = self._spawn_timer(self._safety_timer_loop(), "terminator-safety-timer")
+
+    async def _safety_timer_loop(self) -> None:
+        max_s = self._eff_max_turn_s()
+        warn_s = min(self._eff_warn_before_s(), max_s)
+        try:
+            wait_before_warn = max(0.0, max_s - warn_s)
+            if wait_before_warn > 0:
+                await asyncio.sleep(wait_before_warn)
+            if not self.session.terminator_mode:
+                return
+            if self.session.terminator_draft.is_open:
+                self.session.terminator_warning = True
+                # Emit initial warning and tick cleanly each second in the final window.
+                remaining = warn_s
+                while remaining > 0 and self.session.terminator_mode and self.session.terminator_draft.is_open:
+                    await self.session.emit_telemetry(
+                        wake_event="TERMINATOR_WARNING" if remaining == warn_s else None,
+                        terminator_remaining_s=max(1, int(round(remaining))),
+                        terminator_warning=True,
+                    )
+                    step = min(1.0, remaining)
+                    await asyncio.sleep(step)
+                    remaining -= step
+        except asyncio.CancelledError:
+            return
+        finally:
+            self._safety_task = None
+        if self.session.terminator_mode and self.session.terminator_draft.is_open:
+            await self._commit_terminator_turn(reason="max_timeout")
+
+    async def _confirm_timer_loop(self, reason: str) -> None:
+        try:
+            await asyncio.sleep(self._eff_confirm_s())
+        except asyncio.CancelledError:
+            return
+        finally:
+            self._confirm_task = None
+        if self.session.terminator_mode:
+            await self._commit_terminator_turn(reason=reason)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
+        # Control signals pushed by PrivacyWakeWordGate (intercepted directly here).
+        if isinstance(frame, TerminatorCommitSignalFrame):
+            if self.session.terminator_mode:
+                await self._handle_manual_commit(frame.reason)
+            return
+
+        if isinstance(frame, TerminatorCancelSignalFrame):
+            await self._handle_terminator_cancel()
+            return
+
+        if isinstance(frame, (EndFrame, CancelFrame)):
+            await self.cancel_terminator_timers()
+            await self.push_frame(frame, direction)
+            return
+
+        # Real-time physical VAD frames travel UPSTREAM from user_agg -> guard -> stt.
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            self.session.set_vad_speaking(True)
+            if self.session.terminator_mode:
+                # Ignore immediate trailing VAD jitter within 150 ms of confirm start.
+                if self._confirm_task is not None and (time.monotonic() - self._confirm_started_at) >= 0.15:
+                    await self._cancel_confirm()
+                # True barge-in while the bot is audibly speaking (< 300 ms cutoff).
+                if self.session.bot_speaking:
+                    await self.broadcast_interruption()
+                    await self.session.on_user_started_speaking()
+                    self._draft_turn_opened = True
+                else:
+                    await self.session.emit_telemetry()
+            await self.push_frame(frame, direction)
+            return
+
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.session.set_vad_speaking(False)
+            if self.session.terminator_mode and not self.session.bot_speaking:
+                await self.session.emit_telemetry()
+            await self.push_frame(frame, direction)
+            return
+
         if isinstance(frame, InterimTranscriptionFrame):
             if is_meaningful_transcript(frame.text):
+                if self.session.terminator_mode:
+                    # Input is stopped after "Done" while Edi prepares the answer.
+                    if self.session.response_pending and not self.session.bot_speaking:
+                        return
+                    if self._confirm_task is not None and not self._is_stale_confirm_interim(frame.text):
+                        await self._cancel_confirm()
+                    await self.session.on_partial_transcript(frame.text)
+                    return  # swallow: never feed user_agg in Terminator Mode
                 await self.session.on_partial_transcript(frame.text)
                 await self.push_frame(frame, direction)
             return
@@ -115,6 +325,20 @@ class TranscriptGuard(FrameProcessor):
 
     async def _handle_final(self, frame: TranscriptionFrame, direction: FrameDirection) -> None:
         raw = frame.text or ""
+        if self.session.terminator_mode:
+            # In Terminator Mode: check sleep -> wake-only -> strip wake -> extract_terminator
+            # BEFORE meaningfulness, filler filter, and short-clip voice_lock rejection.
+            if is_sleep_intent(raw):
+                logger.info(f"sleep intent: {raw!r}")
+                await self.cancel_terminator_timers()
+                self._draft_turn_opened = False
+                await self._go_to_sleep("sleep_intent")
+                return
+            if is_wake_only(raw):
+                return self._drop(raw, "wake word only")
+            text = strip_wake_prefix(raw).strip()
+            await self._handle_terminator_final(frame, text, raw)
+            return
         # Voice Lock first: a bystander must not be able to ask OR to say "bye Edi".
         if not await self._speaker_allowed(raw):
             return
@@ -151,6 +375,162 @@ class TranscriptGuard(FrameProcessor):
 
         await self.push_frame(frame, direction)
         self._launch_sidecar(text, reply_lang)
+
+    async def _handle_terminator_final(self, frame: TranscriptionFrame, text: str, raw: str) -> None:
+        """Hold chunks inside TranscriptGuard; NEVER forward to user_agg until commit."""
+        stt_lang = lang_str(frame.language)
+        if stt_lang:
+            self.session.last_stt_language = stt_lang
+        has_draft = self.session.terminator_draft.has_content()
+        term = extract_terminator(text, has_existing_draft=has_draft)
+        cleaned = term.cleaned_text
+        logger.info(
+            f"[terminator] final raw={raw!r} cleaned={cleaned!r} matched={term.matched} "
+            f"immediate={term.immediate} trigger={term.trigger!r} draft_open={self.session.terminator_draft.is_open}"
+        )
+
+        # Short standalone "Done" / "धन" / "हो गया" when a draft is already open bypasses
+        # short-clip voice-lock rejection (the enrolled speaker verified on the draft chunks).
+        is_standalone_commit = term.matched and not cleaned and has_draft
+        if not is_standalone_commit and not await self._speaker_allowed(raw):
+            return
+
+        # Input is stopped right after "Done" while Edi is thinking/preparing the reply.
+        if self.session.response_pending and not self.session.bot_speaking and not self._waiting_for_final:
+            return self._drop(raw, "input stopped after Done (agent executing)")
+
+        # New speech cancels any pending bare-"done" confirm window.
+        await self._cancel_confirm()
+
+        if cleaned and is_meaningful_transcript(cleaned):
+            if self.session.busy and is_filler_only(cleaned) and not term.matched:
+                return self._drop(raw, "backchannel while busy")
+            full_draft = self.session.terminator_draft.append(cleaned)
+            self._ensure_safety_timer()
+            reply_lang = detect_reply_language(full_draft, stt_lang, prior=self.session.detected_language)
+            await self.session.on_terminator_draft_updated(full_draft, reply_lang)
+        elif term.matched:
+            self.session.partial_transcript = ""
+        else:
+            if self._waiting_for_final:
+                self._final_arrived_event.set()
+            return self._drop(raw, "noise/punctuation")
+
+        # If a manual Space/Send button wait is in flight, wake it immediately.
+        if self._waiting_for_final:
+            self._final_arrived_event.set()
+            return
+
+        if term.matched:
+            if self.session.terminator_draft.has_content():
+                if term.immediate or self._eff_confirm_s() <= 0.0:
+                    await self._commit_terminator_turn(reason="terminator")
+                else:
+                    self._confirm_started_at = time.monotonic()
+                    self._confirm_source_norm = " ".join(cleaned.casefold().strip(".,!?:;।॥…-—–\"'“”‘’ ").split())
+                    self._confirm_trigger_norm = (term.trigger or "").casefold().strip()
+                    self._confirm_task = self._spawn_timer(
+                        self._confirm_timer_loop("terminator"), "terminator-confirm-timer"
+                    )
+            else:
+                self._drop(raw, "stray terminator with empty draft")
+
+    async def _handle_manual_commit(self, reason: str) -> None:
+        await self._cancel_confirm()
+        if not self.session.vad_speaking and not (self.session.partial_transcript or "").strip():
+            await self._commit_terminator_turn(reason=reason)
+            return
+        await self._cancel_manual_commit()
+        self._manual_commit_task = self._spawn_timer(
+            self._wait_and_commit(reason), "terminator-manual-commit"
+        )
+
+    async def _wait_and_commit(self, reason: str) -> None:
+        try:
+            self._final_arrived_event.clear()
+            self._waiting_for_final = True
+            if self._request_speech_end is not None and self.session.vad_speaking:
+                try:
+                    await self._request_speech_end()
+                except Exception as e:
+                    logger.warning(f"terminator request_speech_end failed: {e}")
+            try:
+                await asyncio.wait_for(
+                    self._final_arrived_event.wait(),
+                    timeout=self._eff_final_wait_s(),
+                )
+            except asyncio.TimeoutError:
+                partial = (self.session.partial_transcript or "").strip()
+                if partial:
+                    term = extract_terminator(partial)
+                    cleaned = term.cleaned_text.strip()
+                    if is_meaningful_transcript(cleaned):
+                        self.session.terminator_draft.append(cleaned)
+                    self.session.partial_transcript = ""
+            finally:
+                self._waiting_for_final = False
+        except asyncio.CancelledError:
+            self._waiting_for_final = False
+            raise
+        finally:
+            if self._manual_commit_task is asyncio.current_task():
+                self._manual_commit_task = None
+        await self._commit_terminator_turn(reason=reason)
+
+    async def _handle_terminator_cancel(self) -> None:
+        await self.cancel_terminator_timers()
+        self._draft_turn_opened = False
+        self.session.clear_terminator_draft()
+        self.session.partial_transcript = ""
+        await self.session.emit_telemetry(wake_event="TERMINATOR_CANCELLED")
+
+    async def _commit_terminator_turn(self, *, reason: str) -> None:
+        """Single atomic commit path for spoken 'Done', Space/Send button, and 180 s timeout."""
+        await self._cancel_confirm()
+        await self._cancel_safety()
+        self._waiting_for_final = False
+        full_text = self.session.terminator_draft.commit().strip()
+        last_stt_lang = self.session.last_stt_language
+        self.session.clear_terminator_draft()
+        self.session.partial_transcript = ""
+        turn_was_opened = self._draft_turn_opened
+        self._draft_turn_opened = False
+
+        if not is_meaningful_transcript(full_text):
+            logger.info(f"terminator empty commit ({reason}): cleared quietly")
+            await self.session.emit_telemetry()
+            return
+
+        reply_lang = detect_reply_language(full_text, last_stt_lang, prior=self.session.detected_language)
+        logger.info(f"terminator atomic commit ({reason}): {full_text!r} -> reply_lang={reply_lang}")
+
+        self.session.terminator_commit_in_flight = True
+        try:
+            if not turn_was_opened:
+                await self.session.on_user_started_speaking()
+            await self.session.on_user_stopped_speaking()
+            await self.session.on_final_transcript(full_text, reply_lang)
+            mode_ev = self.brain.apply_mode_command(self.session.turn_id, full_text)
+            if mode_ev is not None:
+                logger.info(f"teaching mode -> {mode_ev['personality']} socratic={mode_ev['socratic']}")
+                await self.session.emit(mode_ev)
+            await self._route_tts_language(reply_lang, full_text)
+            await self.session.emit_telemetry(
+                wake_event="TERMINATOR_COMMITTED",
+                terminator_turn_open=False,
+                terminator_draft="",
+                terminator_remaining_s=None,
+                terminator_warning=False,
+                partial_transcript="",
+                final_transcript=full_text,
+            )
+            await self.push_frame(
+                LLMMessagesAppendFrame(messages=[{"role": "user", "content": full_text}], run_llm=True),
+                FrameDirection.DOWNSTREAM,
+            )
+            self._launch_sidecar(full_text, reply_lang)
+        finally:
+            self.session.terminator_commit_in_flight = False
 
     async def inject_text_turn(self, text: str, *, turn_started: bool = False) -> None:
         """A question that arrived as text (STEMina follow-up chip / starter button).
@@ -230,10 +610,13 @@ class TranscriptGuard(FrameProcessor):
         async def update_keyterms_fn(terms: list[str], topic: str = "custom") -> list[str]:
             if self.session.turn_id != turn_id:
                 return self.session.active_keyterms
-            applied = await self._update_keyterms(terms)
-            self.session.set_active_keyterms(applied)
-            await self.session.emit(events.keyterms_update_event(turn_id, topic, applied))
-            return applied
+            # Keep TERMINATOR_KEYTERMS pinned at the front whenever Terminator Mode is ON.
+            boosted = merge_terminator_keyterms(terms, enabled=self.session.terminator_mode)
+            applied = await self._update_keyterms(boosted)
+            self.session.base_keyterms = merge_terminator_keyterms(terms, enabled=False)
+            self.session.active_keyterms = merge_terminator_keyterms(applied, enabled=self.session.terminator_mode)
+            await self.session.emit(events.keyterms_update_event(turn_id, topic, self.session.active_keyterms))
+            return self.session.active_keyterms
 
         async def emit_event_fn(ev: dict) -> None:
             if self.session.turn_id != turn_id:
@@ -354,7 +737,13 @@ class ContextShaper(FrameProcessor):
       * keeps only the last `max_messages` messages (faster, less drift).
     """
 
-    def __init__(self, session: VoiceSession, max_messages: int = 8, brain=None, **kwargs):
+    def __init__(
+        self,
+        session: VoiceSession,
+        max_messages: int = 8,
+        brain=None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.session = session
         self.max_messages = max_messages
@@ -384,7 +773,7 @@ class ContextShaper(FrameProcessor):
                 logger.warning(f"context shaping failed: {e}")
         await self.push_frame(frame, direction)
 
-    def shape(self, context) -> None:
+    def shape(self, context) -> str | None:
         msgs = list(context.get_messages())
         out: list = []
         for m in msgs:
@@ -410,28 +799,35 @@ class ContextShaper(FrameProcessor):
             out = out[-self.max_messages :]
             while out and isinstance(out[0], dict) and out[0].get("role") == "assistant":
                 out.pop(0)
+        committed_text: str | None = None
         for i in range(len(out) - 1, -1, -1):
             m = out[i]
             if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
+                committed_text = m["content"]
                 lang = self.turn_language(m["content"])
                 logger.info(f"reply language for turn: {lang}")
                 tags = reply_directive(lang)
                 hints = self.brain.turn_hints(m["content"]) if self.brain is not None else ""
                 if hints:
                     tags += "\n" + hints
+                if getattr(self.session, "terminator_mode", False):
+                    tags += "\n" + _TERMINATOR_DIRECTIVE
                 out[i] = {**m, "content": f"{m['content']}\n{tags}"}
                 break
         context.set_messages(out)
+        return committed_text
 
 
 class GuardedUserTurnStartStrategy(BaseUserTurnStartStrategy):
     """Fast VAD turn start, but noise-proof while an answer is being prepared.
 
-    * Idle, or bot audibly speaking: start on VAD (sub-300 ms barge-in).
-    * Answer pending (LLM/TTS in flight, nothing audible yet): wait until the
-      transcript has >= `min_words_when_pending` real words, so a cough,
-      "hello" or side-chatter can't cancel the answer (observed in live logs:
-      9 LLM requests in 60 s, 1 answer delivered).
+    * In Terminator Mode (ON): ignores VAD and transcripts so ``user_agg`` NEVER
+      opens a premature turn while ``TranscriptGuard`` holds the draft.
+      (Barge-in while the bot speaks is handled immediately in ``TranscriptGuard``.)
+    * In Standard Mode (OFF):
+      - Idle, or bot audibly speaking: start on VAD (sub-300 ms barge-in).
+      - Answer pending (LLM/TTS in flight, nothing audible yet): wait until the
+        transcript has >= `min_words_when_pending` real words.
     """
 
     def __init__(self, session: VoiceSession, min_words_when_pending: int = 2, **kwargs):
@@ -444,6 +840,8 @@ class GuardedUserTurnStartStrategy(BaseUserTurnStartStrategy):
         return True
 
     async def process_frame(self, frame: Frame):
+        if self.session.terminator_mode:
+            return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             if self.session.response_pending and not self.session.bot_speaking:
                 logger.debug("VAD start deferred: answer pending, waiting for real words")
@@ -457,3 +855,82 @@ class GuardedUserTurnStartStrategy(BaseUserTurnStartStrategy):
                 await self.report_user_turn_started()
             elif isinstance(frame, TranscriptionFrame):
                 await self.trigger_reset_aggregation()
+
+
+class AdaptiveUserTurnStopStrategy(BaseUserTurnStopStrategy):
+    """Thin wrapper over ``normal_strategy`` with full event forwarding.
+
+    * When ``session.terminator_mode`` is False: delegates 100% to ``normal_strategy``
+      and forwards all 5 ``BaseUserTurnStopStrategy`` events to ``self`` (0 ms overhead).
+    * When ``session.terminator_mode`` is True: completely inert so ``user_agg``
+      can never prematurely stop a turn or fight ``TranscriptGuard``'s atomic commit.
+    """
+
+    def __init__(
+        self,
+        session: VoiceSession,
+        normal_strategy: BaseUserTurnStopStrategy,
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.session = session
+        self.normal_strategy = normal_strategy
+
+        # Forward every BaseUserTurnStopStrategy event from the wrapped strategy
+        # because UserTurnController only attaches handlers to `self`.
+        @normal_strategy.event_handler("on_user_turn_stopped")
+        async def _fwd_stopped(strategy, params):
+            if not self.session.terminator_mode:
+                await self.report_user_turn_stopped(
+                    enable_user_speaking_frames=params.enable_user_speaking_frames,
+                    confirms_speculation=params.confirms_speculation,
+                )
+
+        @normal_strategy.event_handler("on_push_frame")
+        async def _fwd_push(strategy, frame, direction):
+            await self.push_frame(frame, direction)
+
+        @normal_strategy.event_handler("on_broadcast_frame")
+        async def _fwd_broadcast(strategy, frame_cls, **bkwargs):
+            await self.broadcast_frame(frame_cls, **bkwargs)
+
+        @normal_strategy.event_handler("on_user_turn_inference_triggered")
+        async def _fwd_inference(strategy, speculation):
+            if not self.session.terminator_mode:
+                await self.start_user_turn_speculation(speculation)
+
+        @normal_strategy.event_handler("on_user_turn_speculation_cancelled")
+        async def _fwd_spec_cancel(strategy):
+            if not self.session.terminator_mode:
+                await self.cancel_user_turn_speculation()
+
+    @property
+    def requires_vad(self) -> bool:
+        return self.normal_strategy.requires_vad
+
+    @property
+    def decision_scheduled(self) -> bool:
+        if self.session.terminator_mode:
+            return False
+        return self.normal_strategy.decision_scheduled
+
+    async def setup(self, setup: FrameProcessorSetup):
+        await super().setup(setup)
+        await self.normal_strategy.setup(setup)
+
+    async def cleanup(self):
+        await self.normal_strategy.cleanup()
+        await super().cleanup()
+
+    async def handle_user_turn_started(self):
+        if self.session.terminator_mode:
+            return
+        await self.normal_strategy.handle_user_turn_started()
+
+    async def handle_user_turn_stopped(self):
+        await self.normal_strategy.handle_user_turn_stopped()
+
+    async def process_frame(self, frame: Frame):
+        if self.session.terminator_mode:
+            return
+        await self.normal_strategy.process_frame(frame)

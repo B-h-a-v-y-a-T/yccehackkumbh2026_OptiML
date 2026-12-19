@@ -25,7 +25,18 @@ import type { SessionState } from '../lib/sessionReducer';
 import { adaptTelemetry, initialTelemetryCursor, LIVE_STARTER_QUESTIONS } from '../lib/liveAdapter';
 import type { TelemetryCursor, VoiceFullTelemetry } from '../lib/liveAdapter';
 import { useStemBrainEvents } from './useStemBrainEvents';
-import type { LiveVoiceInfo, MicDevice, VoiceLockInfo, VoiceSession } from './useMockVoiceSession';
+import type { LiveVoiceInfo, MicDevice, TerminatorModeInfo, VoiceLockInfo, VoiceSession } from './useMockVoiceSession';
+
+type TerminatorModeView = Omit<TerminatorModeInfo, 'setEnabled' | 'commit' | 'cancel'>;
+const initialTerminatorMode: TerminatorModeView = {
+  enabled: false,
+  turnOpen: false,
+  draft: '',
+  partial: '',
+  vadSpeaking: false,
+  remainingS: null,
+  warning: false,
+};
 import { clearVoiceprint, enrollVoiceprint, testVoiceprint, voiceprintStatus } from '../lib/voiceprint';
 
 type VoiceLockView = Omit<VoiceLockInfo, 'enroll' | 'test' | 'setLocked' | 'remove' | 'pauseCallMic'>;
@@ -94,7 +105,7 @@ export function useVoiceSession(): VoiceSession {
   const [noiseFloorDb, setNoiseFloorDb] = useState(-52);
   const [micDevices, setMicDevices] = useState<MicDevice[]>([{ id: 'default', label: 'Default microphone' }]);
   const [selectedMicId, setSelectedMicId] = useState('default');
-  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'setSuspended' | 'voiceLock'>>({
+  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'setSuspended' | 'voiceLock' | 'terminatorMode'>>({
     sessionState: 'DISCONNECTED',
     backendMode: 'cloud',
     cloudBytesSent: 0,
@@ -102,6 +113,7 @@ export function useVoiceSession(): VoiceSession {
     error: null,
     botUrl: BOT_URL || window.location.origin,
   });
+  const [terminatorMode, setTerminatorMode] = useState<TerminatorModeView>(initialTerminatorMode);
 
   const levelRef = useRef(0);
 
@@ -206,6 +218,18 @@ export function useVoiceSession(): VoiceSession {
         }));
       }
 
+      if (ev.terminator_mode !== undefined) {
+        setTerminatorMode({
+          enabled: !!ev.terminator_mode,
+          turnOpen: !!ev.terminator_turn_open,
+          draft: ev.terminator_draft ?? '',
+          partial: ev.partial_transcript ?? '',
+          vadSpeaking: ev.vad_state === 'SPEAKING',
+          remainingS: typeof ev.terminator_remaining_s === 'number' ? ev.terminator_remaining_s : null,
+          warning: !!ev.terminator_warning,
+        });
+      }
+
       if (ev.wake_event) {
         const w = ev.wake_event;
         if (w === 'VOICE_BLOCKED') {
@@ -219,12 +243,17 @@ export function useVoiceSession(): VoiceSession {
         else if (w === 'VOICE_LOCK_UNAVAILABLE') notify('Voice Lock unavailable on the server — answering all voices', 'warn');
         else if (w === 'VOICEPRINT_ATTACHED' && vlWantLockRef.current) notify('My Voice Only is on — other voices are ignored', 'ok');
         if (w === 'EDI_DETECTED') notify(ev.wake_keyword === 'FORCE_WAKE' ? 'Tutor is listening — ask your doubt' : 'Heard “Edi” — ask your doubt', 'ok');
+        else if (w === 'TERMINATOR_COMMITTED') notify('Heard “Done” — sending to Edi…', 'ok');
         else if (w.startsWith('SLEEP_')) notify('Privacy standby — say “Edi” to wake the tutor', 'info');
         else if (w.startsWith('MODE_PENDING_')) notify(`Mode switches to ${w.slice(13).toLowerCase()} on reconnect`, 'info');
       }
       if (ev.error) {
         dispatch({ kind: 'sys_log', text: `! ${ev.error}` });
-        notify(`Backend: ${ev.error}`, 'warn');
+        if (ev.error === 'stt_reconnect') {
+          notify('Connection to Sarvam STT dropped — reconnecting…', 'warn');
+        } else {
+          notify(`Backend: ${ev.error}`, 'warn');
+        }
       }
 
       if (!msg) return;
@@ -700,10 +729,33 @@ export function useVoiceSession(): VoiceSession {
     [clientAction, forgetVoiceprint, voiceLock],
   );
 
+  const terminatorModeApi = useMemo<TerminatorModeInfo>(
+    () => ({
+      ...terminatorMode,
+      setEnabled: (on) => {
+        clientAction('set_terminator_mode', { enabled: on });
+        setTerminatorMode((prev) => ({
+          ...prev,
+          enabled: on,
+          ...(on ? {} : { turnOpen: false, draft: '', partial: '', remainingS: null, warning: false }),
+        }));
+      },
+      commit: () => {
+        clientAction('terminator_commit', {});
+      },
+      cancel: () => {
+        clientAction('terminator_cancel', {});
+        setTerminatorMode((prev) => ({ ...prev, turnOpen: false, draft: '', partial: '', remainingS: null, warning: false }));
+      },
+    }),
+    [clientAction, terminatorMode],
+  );
+
   const live = useMemo<LiveVoiceInfo>(
     () => ({
       ...info,
       voiceLock: voiceLockApi,
+      terminatorMode: terminatorModeApi,
       wake: () => void clientAction('force_wake'),
       sleep: () => void clientAction('force_sleep'),
       exportNotes: () => {
@@ -717,7 +769,7 @@ export function useVoiceSession(): VoiceSession {
       clearRemediation: () => void clientAction('clear_remediation'),
       setSuspended,
     }),
-    [clientAction, info, notify, rtviSend, setSuspended, voiceLockApi],
+    [clientAction, info, notify, rtviSend, setSuspended, terminatorModeApi, voiceLockApi],
   );
 
   return {

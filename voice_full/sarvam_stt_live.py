@@ -10,23 +10,34 @@ mid-stream. This subclass:
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Awaitable, Callable
 
 from loguru import logger
-from pipecat.frames.frames import Frame, STTUpdateSettingsFrame
+from pipecat.frames.frames import CancelFrame, EndFrame, Frame, StartFrame, STTUpdateSettingsFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 
 from core.text_utils import clean_keyterms
 
+_TERMINATOR_KEEPALIVE_INTERVAL_S = 20.0
+
 
 class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
-    def __init__(self, *args, on_event: Callable[[str, dict], Awaitable[None]] | None = None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        on_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        session: Any = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         initial = self._settings.keyterms
         self._active_keyterms: list[str] = clean_keyterms(initial if isinstance(initial, list) else [])
         self._on_event = on_event
+        self._session = session
+        self._terminator_ping_task: asyncio.Task | None = None
         self.last_keyterm_dispatch_ms: float | None = None
 
     @property
@@ -54,7 +65,41 @@ class SarvamLiveKeytermSTTService(SarvamRealtimeSTTService):
             await self._notify("stt_keyterm_update_failed", {"error": str(e)})
         return clean
 
+    async def force_speech_end(self) -> None:
+        """Signal Sarvam to finalize an open manual-endpointing utterance now."""
+        if (
+            self._endpointing == "manual"
+            and getattr(self, "_manual_turn_open", False)
+            and self._is_websocket_open()
+        ):
+            self._manual_turn_open = False
+            try:
+                await self._send_json({"event": "speech_end"})
+            except Exception as e:
+                logger.warning(f"Sarvam force speech_end failed: {e}")
+
+    async def _terminator_keepalive_loop(self) -> None:
+        """Prevent Sarvam's 60 s idle socket drop while a Terminator Mode turn is open."""
+        while True:
+            await asyncio.sleep(_TERMINATOR_KEEPALIVE_INTERVAL_S)
+            try:
+                if (
+                    self._session is not None
+                    and self._session.terminator_turn_open
+                    and self._is_websocket_open()
+                ):
+                    await self._send_json({"event": "ping"})
+            except Exception as e:
+                logger.debug(f"Sarvam terminator keepalive failed: {e}")
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if isinstance(frame, StartFrame) and self._terminator_ping_task is None:
+            self._terminator_ping_task = self.create_task(
+                self._terminator_keepalive_loop(), name="sarvam-terminator-keepalive"
+            )
+        elif isinstance(frame, (EndFrame, CancelFrame)) and self._terminator_ping_task is not None:
+            await self.cancel_task(self._terminator_ping_task)
+            self._terminator_ping_task = None
         if isinstance(frame, STTUpdateSettingsFrame) and (frame.service is None or frame.service is self):
             terms = self._extract_keyterms_only(frame)
             if terms is not None:

@@ -41,7 +41,7 @@ KWS_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/{
 _S, _T = config.KWS_KEYWORDS_SCORE, config.KWS_KEYWORDS_THRESHOLD
 WAKE_PHRASES: list[tuple[str, float, float]] = [
     (p, _S, _T) for p in ("EDI", "EDDIE", "EDDY", "ADI", "ADDY", "AIDY", "ADDIE")
-] + [(p, _S, _T) for p in ("HEY EDI", "HEY ADDY", "HEY EDDIE")]
+] + [(p, _S, _T) for p in ("HEY EDI", "HEY ADDY", "HEY EDDIE", "HI EDI", "HI ADDY", "HI EDDIE")]
 
 
 def download_kws(dest: Path, force: bool = False) -> None:

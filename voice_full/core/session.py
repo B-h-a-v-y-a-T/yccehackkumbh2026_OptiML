@@ -20,6 +20,7 @@ from loguru import logger
 import config
 from core import events
 from core.metrics_log import MetricsLogger
+from core.terminator_mode import TerminatorDraftBuffer, merge_terminator_keyterms
 from core.text_utils import clean_keyterms
 from core.voice_lock import VOICEPRINTS, VoiceLockCollector, VoiceLockEngine
 
@@ -58,6 +59,7 @@ class VoiceSession:
     final_transcript: str = ""
     cloud_audio_bytes_sent: int = 0
     active_keyterms: list[str] = field(default_factory=list)
+    base_keyterms: list[str] = field(default_factory=list)  # active terms without TERMINATOR_KEYTERMS
     last_ttfa_ms: float | None = None
     last_barge_in_ms: float | None = None
     epoch_final_count: int = 0  # meaningful finals since the last wake
@@ -66,6 +68,13 @@ class VoiceSession:
     voice_lock: VoiceLockEngine = field(default_factory=VoiceLockEngine)
     voice_collector: VoiceLockCollector | None = None
     voiceprint_token: str | None = None
+    # Terminator ("Done") Mode: inclusive turn-taking across long pauses.
+    terminator_mode: bool = config.TERMINATOR_MODE_DEFAULT
+    terminator_draft: TerminatorDraftBuffer = field(default_factory=TerminatorDraftBuffer)
+    terminator_warning: bool = False
+    terminator_commit_in_flight: bool = False
+    last_stt_language: str | None = None
+    vad_speaking: bool = False  # live physical VAD state (separate from turn-level _user_speaking)
 
     # --- turn fencing (private) ---
     _turn_id: int = 0
@@ -123,6 +132,10 @@ class VoiceSession:
         return self._user_speaking
 
     @property
+    def terminator_turn_open(self) -> bool:
+        return self.terminator_mode and self.terminator_draft.is_open
+
+    @property
     def response_pending(self) -> bool:
         """User finished a question and the answer is not audible yet (LLM/TTS
         in flight). Expires after 15 s so a failed request can't wedge turns."""
@@ -150,7 +163,7 @@ class VoiceSession:
 
     # ------------------------------------------------------------- telemetry
     def telemetry(self, **extra: Any) -> dict[str, Any]:
-        return events.telemetry_event(
+        fields: dict[str, Any] = dict(
             turn_id=self._turn_id,
             session_state=self.session_state,
             mode=self.mode,
@@ -166,32 +179,63 @@ class VoiceSession:
             voiceprint_enrolled=self.voice_lock.enrolled,
             speaker_score=self.voice_lock.last_score,
             speaker_blocked_count=self.voice_lock.blocked_count,
-            **extra,
+            terminator_mode=self.terminator_mode,
+            terminator_turn_open=self.terminator_turn_open,
+            terminator_draft=self.terminator_draft.text if self.terminator_turn_open else "",
+            terminator_remaining_s=(
+                self.terminator_draft.remaining_seconds(config.TERMINATOR_MAX_TURN_SECONDS)
+                if self.terminator_turn_open
+                else None
+            ),
+            terminator_warning=self.terminator_warning if self.terminator_turn_open else False,
         )
+        fields.update(extra)
+        return events.telemetry_event(**fields)
 
     async def emit_telemetry(self, **extra: Any) -> None:
         await self.emit(self.telemetry(**extra))
 
     # ------------------------------------------------------------- keyterms
     def set_active_keyterms(self, terms: list[str]) -> list[str]:
-        self.active_keyterms = clean_keyterms(terms)
+        self.base_keyterms = merge_terminator_keyterms(terms, enabled=False)
+        self.active_keyterms = merge_terminator_keyterms(self.base_keyterms, enabled=self.terminator_mode)
         return self.active_keyterms
 
     # ------------------------------------------------------------- turn fencing
+    def set_vad_speaking(self, speaking: bool) -> None:
+        """Track physical VAD state separately from turn-level _user_speaking."""
+        self.vad_speaking = speaking
+        if self.terminator_mode and not self._bot_speaking:
+            self.vad_state = events.VAD_SPEAKING if speaking else events.VAD_IDLE
+
     async def on_user_started_speaking(self, now: float | None = None) -> bool:
         """vad.speech_start. Returns True if this was a barge-in (flush required)."""
         now = time.perf_counter() if now is None else now
         with self._lock:
-            prev_turn = self._turn_id
-            self._turn_id += 1
-            new_turn = self._turn_id
-            self._user_speaking = True
-            # Barge-in = user speech while bot audio is audible. (In-flight LLM/TTS
-            # with no audio yet is still fenced below, just not timed as a barge-in.)
-            barge = self._bot_speaking
-            # Fence: no audio from any older turn may leave from now on.
-            self._response_turn = -1
-            self._ttfa_start = None
+            # In Terminator Mode with an open draft (and bot NOT speaking), resuming
+            # after a pause continues the SAME turn: keep turn_id, draft, and transcripts.
+            if self.terminator_mode and self.terminator_draft.is_open and not self._bot_speaking:
+                self._user_speaking = True
+                resuming_draft = True
+                barge = False
+                prev_turn = self._turn_id
+                new_turn = self._turn_id
+            else:
+                resuming_draft = False
+                prev_turn = self._turn_id
+                self._turn_id += 1
+                new_turn = self._turn_id
+                self._user_speaking = True
+                # Barge-in = user speech while bot audio is audible. (In-flight LLM/TTS
+                # with no audio yet is still fenced below, just not timed as a barge-in.)
+                barge = self._bot_speaking
+                # Fence: no audio from any older turn may leave from now on.
+                self._response_turn = -1
+                self._ttfa_start = None
+        if resuming_draft:
+            self.vad_state = events.VAD_SPEAKING
+            await self.emit_telemetry()
+            return False
         self.cancel_sidecar()
         self.partial_transcript = ""
         self.final_transcript = ""
@@ -320,6 +364,14 @@ class VoiceSession:
         rec.detected_language = self.detected_language
         await self.emit_telemetry()
 
+    async def on_terminator_draft_updated(self, full_draft: str, language: str | None = None) -> None:
+        """Update live draft preview without advancing turn_id or calling LLM."""
+        self.partial_transcript = ""
+        self.final_transcript = full_draft
+        if language:
+            self.detected_language = language
+        await self.emit_telemetry()
+
     # ------------------------------------------------------------- voice lock
     def mark_turn_blocked(self) -> None:
         """A final from a non-enrolled voice was dropped: nothing will answer it."""
@@ -430,6 +482,12 @@ class VoiceSession:
             task.cancel()
         self._sidecar_task = None
 
+    def clear_terminator_draft(self) -> None:
+        self.terminator_draft.clear()
+        self.terminator_warning = False
+        self.terminator_commit_in_flight = False
+        self.last_stt_language = None
+
     # ------------------------------------------------------------- session lifecycle
     def reset_for_standby(self) -> None:
         self.cancel_sidecar()
@@ -438,5 +496,7 @@ class VoiceSession:
             self._ttfa_start = None
             self._user_speaking = False
         self._interrupt_start = None
+        self.vad_speaking = False
+        self.clear_terminator_draft()
         self.vad_state = events.VAD_IDLE
         self.partial_transcript = ""

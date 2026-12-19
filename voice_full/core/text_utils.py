@@ -95,7 +95,7 @@ _WAKE_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 _WAKE_PREFIX_RE = re.compile(
-    r"^\s*(hey\s+|हे\s+)?(edi|eddie|eddy|edie|i\s*id|i\s*ad|एडी|ईडी|एडि)\b[\s,.!।:-]*",
+    r"^\s*(hey\s+|hi\s+|हे\s+|हाय\s+)?(edi|eddie|eddy|edie|i\s*id|i\s*ad|एडी|ईडी|एडि)\b[\s,.!।:-]*",
     re.IGNORECASE,
 )
 _FILLERS = {

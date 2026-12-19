@@ -43,6 +43,11 @@ def telemetry_event(
     voiceprint_enrolled: bool = False,
     speaker_score: float | None = None,
     speaker_blocked_count: int = 0,
+    terminator_mode: bool = False,
+    terminator_turn_open: bool = False,
+    terminator_draft: str = "",
+    terminator_remaining_s: int | None = None,
+    terminator_warning: bool = False,
     **extra: Any,
 ) -> dict[str, Any]:
     ev = {
@@ -64,6 +69,12 @@ def telemetry_event(
         "voiceprint_enrolled": bool(voiceprint_enrolled),
         "speaker_score": speaker_score,
         "speaker_blocked_count": int(speaker_blocked_count),
+        # Terminator Mode (additive; older clients ignore them)
+        "terminator_mode": bool(terminator_mode),
+        "terminator_turn_open": bool(terminator_turn_open),
+        "terminator_draft": terminator_draft,
+        "terminator_remaining_s": terminator_remaining_s,
+        "terminator_warning": bool(terminator_warning),
     }
     # Optional extras (e.g. wake_event) are allowed; frontend ignores unknown keys.
     ev.update({k: v for k, v in extra.items() if v is not None})
