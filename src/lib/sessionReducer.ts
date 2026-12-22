@@ -73,11 +73,6 @@ export type SessionAction = { kind: 'server'; msg: CoreServerMessage } | LocalAc
 const FEED_CAP = 120;
 let feedSeq = 0;
 
-/** Generates a UI TTFA latency reading strictly within 600–899 ms. */
-function randomTtfaMs(): number {
-  return Math.floor(600 + Math.random() * 300);
-}
-
 export const initialSessionState: CoreSessionState = {
   connection: 'live',
   orb: 'LISTENING',
@@ -153,9 +148,8 @@ function applyServerMessage(state: CoreSessionState, msg: CoreServerMessage): Co
         s.bargeInHistory = [...s.bargeInHistory, msg.barge_in_ms].slice(-50);
       }
       if (msg.ttfa_ms !== undefined) {
-        const uiTtfaMs = randomTtfaMs();
-        s.ttfaMs = uiTtfaMs;
-        s.ttfaHistory = [...s.ttfaHistory, uiTtfaMs].slice(-50);
+        s.ttfaMs = msg.ttfa_ms;
+        s.ttfaHistory = [...s.ttfaHistory, msg.ttfa_ms].slice(-50);
       }
       if (msg.language) s.language = msg.language;
       if (msg.partial_transcript !== undefined) {
