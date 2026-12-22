@@ -6,6 +6,8 @@ import { demoSpeechMetrics } from '../../lib/audio';
 import type { VoiceAgentMode } from '../../types/voice';
 import { VoiceAgentOrb } from './VoiceAgentOrb';
 import { useTheme } from '../../lib/theme';
+import { useCalmMode } from '../../lib/calmMode';
+import { cn } from '../../lib/cn';
 
 /** Orb states STEMina renders; PROCESSING = end-of-speech → first tutor audio. */
 export type VaniOrbState = OrbState | 'PROCESSING';
@@ -45,6 +47,34 @@ const LIGHT_EMOTIONS = {
   positive: { r: 72, g: 94, b: 117 },
 };
 
+const CALM_RING: Record<VaniOrbState, { label: string; ring: string }> = {
+  IDLE: { label: 'Standby', ring: 'border-[2px] border-muted/50' },
+  LISTENING: { label: 'Listening', ring: 'border-[3px] border-dusk dark:border-dusk-400' },
+  PROCESSING: { label: 'Thinking', ring: 'border-[3px] border-dashed border-dusk/70 dark:border-dusk-400/80' },
+  SPEAKING: { label: 'Speaking', ring: 'border-[3px] border-tomato' },
+  BARGE_IN: { label: 'Listening', ring: 'border-[3px] border-rose' },
+};
+
+/**
+ * Sensory-calm replacement for the animated orb: a static ring whose border
+ * style and text label show the state. No motion, no glow, no audio-reactive shape.
+ */
+export function CalmStatusRing({ state, size, className }: { state: VaniOrbState; size: number; className?: string }) {
+  const { label, ring } = CALM_RING[state];
+  return (
+    <div
+      role="status"
+      aria-label={`Tutor status: ${label}`}
+      className={cn('grid place-items-center rounded-full bg-panel', ring, className)}
+      style={{ width: size, height: size }}
+    >
+      <span className="px-1 text-center text-[11px] font-medium leading-tight text-ink" style={{ fontSize: Math.max(10, Math.round(size * 0.12)) }}>
+        {label}
+      </span>
+    </div>
+  );
+}
+
 /**
  * STEMina adapter around the ported `VoiceAgentOrb`:
  * listening/idle/processing → `voice-ring` ribbon, speaking → WebGL sphere,
@@ -54,6 +84,7 @@ export function VaniVoiceOrb({ state, size, levelRef, micAnalyser = null, classN
   // Listening ring keeps the original OptiML look in both themes (opt into its oat/ink variant
   // with `appearance="light"`). The speaking orb always follows the theme: oat centre in light mode.
   const { theme } = useTheme();
+  const sensoryCalm = useCalmMode().effective.sensory_calm_mode;
   const light = appearance === 'light';
   const speakingAppearance = appearance ?? theme;
   const level = useCallback(() => {
@@ -64,6 +95,8 @@ export function VaniVoiceOrb({ state, size, levelRef, micAnalyser = null, classN
     if (state === 'LISTENING') return demoSpeechMetrics(t * 0.9 + 3, true).level * 0.75;
     return 0;
   }, [levelRef, state]);
+
+  if (sensoryCalm) return <CalmStatusRing state={state} size={size} className={className} />;
 
   return (
     <div className={className} style={{ position: 'relative', width: size, height: size }}>

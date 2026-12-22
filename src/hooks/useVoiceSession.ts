@@ -13,7 +13,8 @@
  *   • Client actions go out as `client-message` `{ t, d: { action, ... } }`:
  *       force_wake, force_sleep, export_notes, set_mode, follow_up,
  *       apply_remediation, clear_remediation (Test Mode weak-topic remediation),
- *       attach_voiceprint, set_voice_lock, clear_voiceprint (Voice Lock).
+ *       attach_voiceprint, set_voice_lock, clear_voiceprint (Voice Lock),
+ *       set_accessibility_config (Calm Mode flags: sent on connect and on every change).
  *
  * Barge-in fence (voice_full integration_readme §3C): on `flush_audio` the bot
  * <audio> is muted at once; it is unmuted when a telemetry snapshot arrives with
@@ -25,6 +26,8 @@ import type { SessionState } from '../lib/sessionReducer';
 import { adaptTelemetry, initialTelemetryCursor, LIVE_STARTER_QUESTIONS } from '../lib/liveAdapter';
 import type { TelemetryCursor, VoiceFullTelemetry } from '../lib/liveAdapter';
 import { useStemBrainEvents } from './useStemBrainEvents';
+import { useCalmMode } from '../lib/calmMode';
+import { CALM_MODE_CONFIG } from '../config/calmModeConfig';
 import type { LiveVoiceInfo, MicDevice, TerminatorModeInfo, VoiceLockInfo, VoiceSession } from './useMockVoiceSession';
 
 type TerminatorModeView = Omit<TerminatorModeInfo, 'setEnabled' | 'commit' | 'cancel'>;
@@ -114,6 +117,11 @@ export function useVoiceSession(): VoiceSession {
     botUrl: BOT_URL || window.location.origin,
   });
   const [terminatorMode, setTerminatorMode] = useState<TerminatorModeView>(initialTerminatorMode);
+
+  // ── Calm Mode: resolved flags (master && preset), read on connect via a ref ──
+  const { effective: calmFlags } = useCalmMode();
+  const calmFlagsRef = useRef(calmFlags);
+  calmFlagsRef.current = calmFlags;
 
   const levelRef = useRef(0);
 
@@ -277,6 +285,14 @@ export function useVoiceSession(): VoiceSession {
       }
       if (type === 'telemetry') {
         onTelemetry(ev as unknown as VoiceFullTelemetry);
+        return;
+      }
+      if (type === 'accessibility_config_update') {
+        const on = Object.keys(calmFlagsRef.current).filter((k) => ev[k] === true);
+        dispatch({
+          kind: 'sys_log',
+          text: `★ ${CALM_MODE_CONFIG.label}: ${on.length ? on.join(', ') : 'off'} · tts pace ${String(ev.tts_pace ?? '?')}`,
+        });
         return;
       }
       if (type === 'flush_audio') {
@@ -477,6 +493,8 @@ export function useVoiceSession(): VoiceSession {
         dc.onopen = () => {
           rtviSend('client-ready', { version: '1.0.0', about: { library: 'stemina-ui' } });
           dispatch({ kind: 'sys_log', text: '● data channel open' });
+          // Calm Mode: the backend starts from the user's saved flags.
+          clientAction(CALM_MODE_CONFIG.rtviAction, { ...calmFlagsRef.current });
           // Voice Lock: send the RAM token (never audio) so this call uses the voiceprint.
           const token = vlTokenRef.current;
           if (token && clientAction('attach_voiceprint', { token })) {
@@ -731,6 +749,12 @@ export function useVoiceSession(): VoiceSession {
     }),
     [clientAction, forgetVoiceprint, voiceLock],
   );
+
+  // Calm Mode: push every change of the resolved flags to the live session
+  // (a no-op while the data channel is closed; dc.onopen sends the latest flags).
+  useEffect(() => {
+    clientAction(CALM_MODE_CONFIG.rtviAction, { ...calmFlags });
+  }, [calmFlags, clientAction]);
 
   const terminatorModeApi = useMemo<TerminatorModeInfo>(
     () => ({

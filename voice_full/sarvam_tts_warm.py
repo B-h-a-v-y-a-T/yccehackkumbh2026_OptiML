@@ -204,7 +204,13 @@ class SarvamWarmTTSService(SarvamTTSService):
         return data
 
     async def _update_settings(self, delta):
-        changed = await super()._update_settings(delta)
+        try:
+            changed = await super()._update_settings(delta)
+        except Exception as e:
+            # Settings are already stored on self._settings; only the live config
+            # send failed (socket not open yet). The next connect sends them.
+            logger.warning(f"TTS settings stored; live config send deferred to next connect: {e}")
+            changed = {"deferred": True}
         if changed:
             # Spare was configured with the old settings: re-warm it.
             spare, self._spare_ws = self._spare_ws, None

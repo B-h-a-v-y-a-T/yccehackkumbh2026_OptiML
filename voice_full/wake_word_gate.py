@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from typing import Any
 
 from loguru import logger
@@ -17,11 +18,14 @@ from pipecat.frames.frames import (
     EndFrame,
     Frame,
     InputAudioRawFrame,
+    LLMUpdateSettingsFrame,
     StartFrame,
+    TTSUpdateSettingsFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 import config
+from core import accessibility as a11y
 from core import events
 from core.earcons import load_earcons
 from core.session import VoiceSession
@@ -63,6 +67,10 @@ class PrivacyWakeWordGate(FrameProcessor):
         self.on_apply_remediation = None  # optional async callback(payload: dict, speak_first: bool)
         self.on_clear_remediation = None  # optional async callback()
         self.on_set_terminator_mode = None  # optional async callback(enabled: bool): live keyterm boost
+        # Calm Mode targets, injected by bot.py for cloud services (None -> that part is skipped):
+        self.tts_settings_cls = None  # e.g. SarvamTTSService.Settings -> live `pace` update
+        self.llm_settings_cls = None  # e.g. SarvamLLMService.Settings -> live system prompt refresh
+        self.base_system_prompt: str | None = None  # clean tutor prompt the literal block is added to
 
     # ------------------------------------------------------------------ lifecycle
     async def _start(self) -> None:
@@ -278,9 +286,12 @@ class PrivacyWakeWordGate(FrameProcessor):
         elif action == "clear_remediation":
             if self.on_clear_remediation is not None:
                 await self.on_clear_remediation()
-        elif action == "set_terminator_mode":
+        elif action in ("set_terminator_mode", "set_turn_mode"):
+            # Legacy single toggle (set_turn_mode is accepted as an alias).
             enabled = bool((data or {}).get("enabled")) if isinstance(data, dict) else False
             await self._set_terminator_mode(enabled)
+        elif action == a11y.ACTION:
+            await self.apply_accessibility_config(data)
         elif action == "terminator_commit":
             await self._terminator_commit()
         elif action == "terminator_cancel":
@@ -291,6 +302,8 @@ class PrivacyWakeWordGate(FrameProcessor):
         from turn_controller import TerminatorCancelSignalFrame
 
         self.session.terminator_mode = enabled
+        # Keep the Calm Mode flags in step when the legacy toggle is used.
+        self.session.accessibility = replace(self.session.accessibility, terminator_enabled=enabled)
         if not enabled:
             self.session.clear_terminator_draft()
             self.session.partial_transcript = ""
@@ -304,6 +317,35 @@ class PrivacyWakeWordGate(FrameProcessor):
         await self.session.emit_telemetry(
             wake_event="TERMINATOR_MODE_ON" if enabled else "TERMINATOR_MODE_OFF"
         )
+
+    # ------------------------------------------------------------------ calm mode (accessibility)
+    async def apply_accessibility_config(self, data: Any) -> a11y.AccessibilityConfig:
+        """Apply one `set_accessibility_config` message: terminator, TTS pace, literal prompt."""
+        prev = self.session.accessibility
+        cfg = a11y.AccessibilityConfig.from_payload(data, previous=prev)
+        # Walkie-Talkie: reuse the legacy toggle path (draft clear + keyterm boost),
+        # only when the state really changes so a re-send never drops an open draft.
+        if cfg.terminator_enabled != self.session.terminator_mode:
+            await self._set_terminator_mode(cfg.terminator_enabled)
+        self.session.accessibility = cfg
+
+        if self.tts_settings_cls is not None:
+            await self.push_frame(
+                TTSUpdateSettingsFrame(delta=self.tts_settings_cls(pace=cfg.tts_pace)),
+                FrameDirection.DOWNSTREAM,
+            )
+        if self.llm_settings_cls is not None and self.base_system_prompt:
+            await self.push_frame(
+                LLMUpdateSettingsFrame(
+                    delta=self.llm_settings_cls(
+                        system_instruction=a11y.build_system_prompt(self.base_system_prompt, cfg)
+                    )
+                ),
+                FrameDirection.DOWNSTREAM,
+            )
+        logger.info(cfg.log_line())
+        await self.session.emit(a11y.accessibility_update_event(self.session.turn_id, cfg))
+        return cfg
 
     async def _terminator_commit(self) -> None:
         from turn_controller import TerminatorCommitSignalFrame

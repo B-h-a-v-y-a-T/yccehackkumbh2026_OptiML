@@ -19,6 +19,7 @@ from loguru import logger
 
 import config
 from core import events
+from core.accessibility import AccessibilityConfig
 from core.metrics_log import MetricsLogger
 from core.terminator_mode import TerminatorDraftBuffer, merge_terminator_keyterms
 from core.text_utils import clean_keyterms
@@ -73,6 +74,10 @@ class VoiceSession:
     terminator_draft: TerminatorDraftBuffer = field(default_factory=TerminatorDraftBuffer)
     terminator_warning: bool = False
     terminator_commit_in_flight: bool = False
+    # Calm Mode accessibility flags (core.accessibility). terminator_enabled mirrors terminator_mode.
+    accessibility: AccessibilityConfig = field(
+        default_factory=lambda: AccessibilityConfig(terminator_enabled=config.TERMINATOR_MODE_DEFAULT)
+    )
     last_stt_language: str | None = None
     vad_speaking: bool = False  # live physical VAD state (separate from turn-level _user_speaking)
     vad_started_at: float = 0.0  # monotonic time of the latest VAD speech start

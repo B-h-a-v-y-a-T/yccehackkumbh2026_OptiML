@@ -22,7 +22,9 @@ import { KeytermRibbon } from './KeytermRibbon';
 import { LectureNotesDrawer } from './LectureNotesDrawer';
 import { VoiceLockPill } from './VoiceLockPill';
 import { VoiceLockSetup } from './VoiceLockSetup';
-import { TerminatorModePill } from './TerminatorModePill';
+import { CalmModeToggle } from './CalmModeToggle';
+import { SettingsButton, SettingsDrawer } from './SettingsDrawer';
+import { useCalmMode } from '../../lib/calmMode';
 import { TerminatorModeBanner } from './TerminatorModeBanner';
 import type { StemNotice } from '../../hooks/useStemBrainEvents';
 import { cn } from '../../lib/cn';
@@ -216,6 +218,8 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
   const [simOpen, setSimOpen] = useState(false);
   const [simHeight, setSimHeight] = useState(0);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const sensoryCalm = useCalmMode().effective.sensory_calm_mode;
   const [activeTab, setActiveTab] = useState<'studio' | 'test' | 'mastery'>('studio');
   // Switching away from the Studio tab auto-stops the voice tutor (it waits for "Edi" on return).
   const setLiveSuspended = live?.setSuspended;
@@ -399,7 +403,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
           <VoiceModeSwitch mode={mode} onChange={onModeChange} />
           {live && <LiveStatusPill live={live} connection={state.connection} onEnd={controls.endCall} onReconnect={controls.reconnect} />}
           {live && <VoiceLockPill voiceLock={live.voiceLock} onSetup={() => setVoiceSetupOpen(true)} />}
-          {live && <TerminatorModePill terminatorMode={live.terminatorMode} />}
+          <CalmModeToggle />
           <AnimatePresence>
             {stem.state.notes && (
               <motion.button
@@ -422,6 +426,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
             )}
           </AnimatePresence>
           <ThemeToggle />
+          <SettingsButton open={settingsOpen} onClick={() => setSettingsOpen(true)} />
           <button
             onClick={() => setHudOpen((o) => !o)}
             aria-expanded={hudOpen}
@@ -443,7 +448,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
       )}
 
       <AnimatePresence>
-        {state.orb === 'BARGE_IN' && (
+        {state.orb === 'BARGE_IN' && !sensoryCalm && (
           <motion.div
             key={`flash-${state.turnId}`}
             aria-hidden
@@ -607,6 +612,7 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
         avoidCenterOrb={activeTab === 'studio'}
       />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
+      <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {live && <VoiceLockSetup open={voiceSetupOpen} voiceLock={live.voiceLock} micId={session.selectedMicId} onClose={() => setVoiceSetupOpen(false)} />}
 
       <AnimatePresence>

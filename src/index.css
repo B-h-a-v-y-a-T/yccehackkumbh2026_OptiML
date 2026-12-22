@@ -11,6 +11,20 @@
     --muted: 104 116 130;
     --line: #DACDB7;
     --code-bg: #F3ECE0;
+    /* Brand accents as RGB triplets (tailwind.config.ts); muted under Calm Mode below. */
+    --tomato: 224 64 40;      /* #E04028 */
+    --tomato-50: 252 237 233; /* #FCEDE9 */
+    --tomato-100: 248 213 205;/* #F8D5CD */
+    --tomato-400: 234 106 85; /* #EA6A55 */
+    --tomato-600: 191 50 25;  /* #BF3219 */
+    --dusk: 72 94 117;        /* #485E75 */
+    --dusk-50: 237 241 245;   /* #EDF1F5 */
+    --dusk-300: 179 195 214;  /* #B3C3D6 */
+    --dusk-400: 140 162 187;  /* #8CA2BB */
+    --dusk-600: 54 73 94;     /* #36495E */
+    --rose: 224 51 110;       /* #E0336E */
+    --rose-300: 253 164 175;  /* #FDA4AF */
+    --rose-400: 251 113 133;  /* #FB7185 */
   }
   .dark {
     --canvas: 18 20 25;      /* #121419 warm charcoal */
@@ -139,3 +153,41 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
 }
+
+/* ── Calm Mode · Sensory-Calm layer (set by CalmModeProvider on <html>) ──────────────
+   Low stimulation in both themes: no motion, no pulse/glow, and muted accents that keep
+   text contrast (the muted 600/400 shades stay dark/light enough for body text). */
+[data-sensory-calm="true"] {
+  --tomato: 168 108 92;       /* muted terracotta */
+  --tomato-50: 245 238 235;
+  --tomato-100: 234 220 214;
+  --tomato-400: 196 146 132;
+  --tomato-600: 130 78 64;
+  --dusk: 84 100 117;
+  --dusk-50: 238 241 244;
+  --dusk-300: 184 194 205;
+  --dusk-400: 146 160 176;
+  --dusk-600: 62 76 91;
+  --rose: 158 106 124;        /* muted mauve */
+  --rose-300: 214 182 192;
+  --rose-400: 190 146 160;
+  scroll-behavior: auto;
+}
+[data-sensory-calm="true"] *,
+[data-sensory-calm="true"] *::before,
+[data-sensory-calm="true"] *::after {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+}
+[data-sensory-calm="true"] body { transition: none; }
+[data-sensory-calm="true"] .shadow-glow { box-shadow: none !important; }
+[data-sensory-calm="true"] .vs-hl {
+  color: rgb(var(--tomato-600));
+  text-shadow: none;
+  background: linear-gradient(180deg, transparent 62%, rgb(var(--tomato) / 0.14) 62%);
+}
+.dark[data-sensory-calm="true"] .vs-hl { color: rgb(var(--tomato-400)); }
+[data-sensory-calm="true"] ::selection { background: rgb(var(--dusk) / 0.22); }
+[data-sensory-calm="true"] :focus-visible { outline-color: rgb(var(--dusk)); }
+[data-sensory-calm="true"] .film-grain { display: none; }

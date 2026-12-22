@@ -69,6 +69,21 @@ _SOCRATIC_HINT = (
     "only after they answer or explicitly ask."
 )
 
+# Calm Mode -> "Literal & Direct Language" (autism accessibility, Phase 1).
+# Appended to the live system prompt only while literal_direct_mode is ON.
+# Kept in plain ASCII English on purpose: no Indian-language words, so it can
+# never pull an en-IN reply towards Hindi, while it still defers to the
+# per-turn [Reply language: ...] lock for which language to answer in.
+LITERAL_DIRECT_PROMPT = """LITERAL AND DIRECT COMMUNICATION MODE (HIGH PRIORITY, ACCESSIBILITY):
+The student has asked for plain, literal language. Apply these rules to every reply:
+- Use short, plain, literal, direct sentences. Say exactly what you mean.
+- Use zero idioms, zero sarcasm, zero figures of speech, zero exaggeration, and zero playful teasing.
+- Do not use vague words such as "kind of", "sort of", "pretty much", or "a bit". Give exact facts and exact numbers.
+- Never ask vague check-in questions such as "Does that make sense?", "Are you with me?", "Got it?", or "Right?".
+- End every reply with exactly one concrete, specific choice question, for example: "Should I explain the next step, or repeat this part?"
+- If the analogy teaching style is active, introduce every comparison with a plain label such as "Here is a concrete real-world example:" and then state exactly which part of the example matches which part of the concept. Never use loose metaphors.
+- These rules change only how you phrase the reply. The language rule still decides the reply language: always answer in exactly the language named by the [Reply language] tag (English, Hinglish, Hindi, or Marathi), and translate the closing choice question into that language."""
+
 _NOISY_AMBIGUOUS_HINT = (
     "AUDIO NOTE: The transcript may be partially garbled by background noise. "
     "Respond with a brief, friendly two-choice clarification in the student's code-mix "

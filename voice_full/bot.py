@@ -334,6 +334,10 @@ async def run_bot(transport, runner_args: RunnerArguments):
     else:
         stt, llm, tts = build_cloud_services(session)
         update_keyterms = stt.update_keyterms_live
+        # Calm Mode (set_accessibility_config): live TTS pace + system prompt refresh.
+        gate.tts_settings_cls = type(tts).Settings
+        gate.llm_settings_cls = type(llm).Settings
+        gate.base_system_prompt = stem_sidecar.get_system_prompt()
 
     brain = stem_sidecar.StemBrainBridge(session)  # Person 2 STEM brain, one per session
     guard = TranscriptGuard(

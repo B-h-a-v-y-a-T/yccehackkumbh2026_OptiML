@@ -4,11 +4,14 @@ import 'katex/dist/katex.min.css';
 import './index.css';
 import App from './App';
 import { ThemeProvider } from './lib/theme';
+import { CalmModeProvider } from './lib/calmMode';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
-      <App />
+      <CalmModeProvider>
+        <App />
+      </CalmModeProvider>
     </ThemeProvider>
   </StrictMode>,
 );

@@ -15,11 +15,12 @@ export default {
         line: 'var(--line)',
         // Brand palette — Oat White #EEE6D8 (base) · Slate Blue #485E75 (base) · Tomato Red #E04028 (accent).
         // Tomato red — primary accent (CTAs, highlights, tutor speaking).
-        tomato: { DEFAULT: '#E04028', 50: '#FCEDE9', 100: '#F8D5CD', 400: '#EA6A55', 600: '#BF3219' },
+        // Accent tokens resolve via CSS variables (src/index.css) so Calm Mode can mute them.
+        tomato: { DEFAULT: 'rgb(var(--tomato) / <alpha-value>)', 50: 'rgb(var(--tomato-50) / <alpha-value>)', 100: 'rgb(var(--tomato-100) / <alpha-value>)', 400: 'rgb(var(--tomato-400) / <alpha-value>)', 600: 'rgb(var(--tomato-600) / <alpha-value>)' },
         // Dusk slate-blue — live / listening / pass states.
-        dusk: { DEFAULT: '#485E75', 50: '#EDF1F5', 300: '#B3C3D6', 400: '#8CA2BB', 600: '#36495E' },
+        dusk: { DEFAULT: 'rgb(var(--dusk) / <alpha-value>)', 50: 'rgb(var(--dusk-50) / <alpha-value>)', 300: 'rgb(var(--dusk-300) / <alpha-value>)', 400: 'rgb(var(--dusk-400) / <alpha-value>)', 600: 'rgb(var(--dusk-600) / <alpha-value>)' },
         oat: { DEFAULT: '#EEE6D8', 200: '#F7F2E9', 400: '#E2D6C2', 600: '#CDBEA5' },
-        rose: { DEFAULT: '#E0336E', 300: '#FDA4AF', 400: '#FB7185' },
+        rose: { DEFAULT: 'rgb(var(--rose) / <alpha-value>)', 300: 'rgb(var(--rose-300) / <alpha-value>)', 400: 'rgb(var(--rose-400) / <alpha-value>)' },
       },
       borderColor: { DEFAULT: 'var(--line)' },
       fontFamily: {
