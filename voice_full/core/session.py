@@ -78,6 +78,10 @@ class VoiceSession:
     accessibility: AccessibilityConfig = field(
         default_factory=lambda: AccessibilityConfig(terminator_enabled=config.TERMINATOR_MODE_DEFAULT)
     )
+    # "Take a break Edi" (core.break_mode): always available; keeps all lesson state.
+    on_break: bool = False
+    # One-shot reply-language pin for a synthetic turn (Next Step), read by ContextShaper.
+    pinned_reply_language: str | None = None
     last_stt_language: str | None = None
     vad_speaking: bool = False  # live physical VAD state (separate from turn-level _user_speaking)
     vad_started_at: float = 0.0  # monotonic time of the latest VAD speech start
@@ -290,6 +294,8 @@ class VoiceSession:
 
     def allow_tts_audio(self) -> bool:
         """Fence check for an outgoing TTS audio frame."""
+        if self.on_break:
+            return False  # on a break: no tutor audio at all
         with self._lock:
             return (not self._user_speaking) and self._response_turn == self._turn_id
 

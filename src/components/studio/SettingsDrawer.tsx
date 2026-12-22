@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Leaf, Settings, X } from 'lucide-react';
+import { Coffee, Leaf, Settings, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { CALM_MODE_CONFIG } from '../../config/calmModeConfig';
+import { BREAK_MODE_CONFIG, CALM_MODE_CONFIG } from '../../config/calmModeConfig';
 import { useCalmMode } from '../../lib/calmMode';
 import { cn } from '../../lib/cn';
 
@@ -69,6 +69,9 @@ function CalmModePresetSection() {
           );
         })}
       </ul>
+      <p className="flex items-center gap-1.5 text-[12px] text-muted">
+        <Coffee size={13} className="shrink-0" aria-hidden /> {BREAK_MODE_CONFIG.settingsNote}
+      </p>
     </section>
   );
 }

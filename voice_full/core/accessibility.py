@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from typing import Any
 
 from core import events
-from stem_brain.prompts import LITERAL_DIRECT_PROMPT
+from stem_brain.prompts import LITERAL_DIRECT_PROMPT, ONE_STEP_PROMPT, ROADMAP_PROMPT
 
 ACTION = "set_accessibility_config"
 UPDATE_EVENT = "accessibility_config_update"
@@ -41,7 +41,11 @@ class AccessibilityConfig:
     terminator_enabled: bool = False  # Walkie-Talkie: wait for "done" / Send
     sensory_calm_mode: bool = False  # calm UI + slower TTS pace
     literal_direct_mode: bool = False  # plain, literal, idiom-free tutor prompt
-    # Phase 2 / Phase 3 flags are added here as new bool fields.
+    # Phase 2
+    one_step_captions: bool = False  # 1-2 sentence steps + persistent live captions
+    # Phase 3
+    roadmap_enabled: bool = False  # 4-step lesson roadmap + whiteboard heads-ups
+    # Later flags are added here as new bool fields.
 
     @classmethod
     def field_names(cls) -> tuple[str, ...]:
@@ -67,19 +71,51 @@ class AccessibilityConfig:
         return (
             f"[ACCESSIBILITY] terminator={self.terminator_enabled} "
             f"sensory_calm={self.sensory_calm_mode} literal_direct={self.literal_direct_mode} "
+            f"one_step={self.one_step_captions} roadmap={self.roadmap_enabled} "
             f"tts_pace={self.tts_pace}"
         )
 
 
 def build_system_prompt(base_prompt: str, cfg: AccessibilityConfig) -> str:
-    """Live system prompt: the clean base, plus the literal/direct block when that flag is ON.
+    """Live system prompt: the clean base, plus each Calm Mode block whose flag is ON.
 
     Always rebuilt from the clean base, so toggling never stacks duplicate blocks.
     """
-    base = (base_prompt or "").rstrip()
+    parts = [(base_prompt or "").rstrip()]
     if cfg.literal_direct_mode:
-        return f"{base}\n\n{LITERAL_DIRECT_PROMPT}"
-    return base
+        parts.append(LITERAL_DIRECT_PROMPT)
+    if cfg.one_step_captions:
+        parts.append(ONE_STEP_PROMPT)
+    if cfg.roadmap_enabled:
+        parts.append(ROADMAP_PROMPT)
+    return "\n\n".join(parts)
+
+
+CAPTION_EVENT = "tutor_caption"
+NEXT_STEP_ACTION = "next_step_request"
+# Synthetic user turn for the Next Step button (the reply language is pinned to
+# the conversation's language, so this English text never flips it).
+NEXT_STEP_TEXT = "Next step, please."
+
+
+def tutor_caption_event(turn_id: int, text: str, *, is_final: bool, interrupted: bool = False) -> dict[str, Any]:
+    ev: dict[str, Any] = {
+        "type": CAPTION_EVENT,
+        "turn_id": turn_id,
+        "ts_ms": events.now_ms(),
+        "text": text,
+        "is_final": bool(is_final),
+    }
+    if interrupted:
+        ev["interrupted"] = True
+    return ev
+
+
+ROADMAP_EVENT = "roadmap_update"
+
+
+def roadmap_event(turn_id: int, enabled: bool, snapshot: dict[str, Any]) -> dict[str, Any]:
+    return {"type": ROADMAP_EVENT, "turn_id": turn_id, "ts_ms": events.now_ms(), "enabled": bool(enabled), **snapshot}
 
 
 def accessibility_update_event(turn_id: int, cfg: AccessibilityConfig) -> dict[str, Any]:

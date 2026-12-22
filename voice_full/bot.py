@@ -6,7 +6,7 @@ Run:  python bot.py -t webrtc        then open http://localhost:7860/edi
 Pipeline:
   transport.input -> PrivacyWakeWordGate -> STT -> TranscriptGuard
     -> user_aggregator -> LLM -> TTS -> OutputController -> transport.output
-    -> assistant_aggregator
+    -> CaptionTap -> assistant_aggregator
 """
 
 from __future__ import annotations
@@ -58,6 +58,7 @@ from noise_suppressor import BackgroundNoiseSuppressor  # noqa: E402
 from hooks import stem_sidecar  # noqa: E402
 from turn_controller import (  # noqa: E402
     AdaptiveUserTurnStopStrategy,
+    CaptionTap,
     ContextShaper,
     GuardedUserTurnStartStrategy,
     LatencyObserver,
@@ -340,6 +341,7 @@ async def run_bot(transport, runner_args: RunnerArguments):
         gate.base_system_prompt = stem_sidecar.get_system_prompt()
 
     brain = stem_sidecar.StemBrainBridge(session)  # Person 2 STEM brain, one per session
+    gate.roadmap_event_fn = brain.roadmap_event  # Calm Mode roadmap state on flag change
     guard = TranscriptGuard(
         session,
         go_to_sleep=gate.go_to_sleep,
@@ -347,7 +349,11 @@ async def run_bot(transport, runner_args: RunnerArguments):
         tts_voice_for_lang=tts_voice_for_lang,
         brain=brain,
         request_speech_end=getattr(stt, "force_speech_end", None),
+        # "Take a break Edi": always on, owned by the gate (interrupt + state + events).
+        enter_break=gate.enter_break,
+        exit_break=gate.exit_break,
     )
+    captions = CaptionTap(session)  # live tutor captions (after transport.output = in sync)
 
     context = LLMContext()
     shaper = ContextShaper(session, max_messages=config.CONTEXT_MAX_MESSAGES, brain=brain)
@@ -373,7 +379,7 @@ async def run_bot(transport, runner_args: RunnerArguments):
     )
 
     pipeline = Pipeline(
-        [transport.input(), gate, suppressor, stt, guard, user_agg, shaper, llm, tts, output, transport.output(), assistant_agg]
+        [transport.input(), gate, suppressor, stt, guard, user_agg, shaper, llm, tts, output, transport.output(), captions, assistant_agg]
     )
     worker = PipelineWorker(
         pipeline,

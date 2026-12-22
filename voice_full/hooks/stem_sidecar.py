@@ -34,6 +34,7 @@ from core import events
 from stem_brain.controller import _NOTES_TRIGGERS, StemBrainController, wants_board_variant
 from stem_brain.keyterms import DOMAIN_PACKS, GENERAL_TOPIC, KeytermManager
 from stem_brain.pipecat_adapter import get_initial_keyterms
+from stem_brain.roadmap import LessonRoadmapTracker, is_next_command
 from stem_brain.prompts import (
     _SOCRATIC_HINT,
     PERSONALITY_PROMPTS,
@@ -142,6 +143,29 @@ class StemBrainBridge:
         self.remediation_topic: str | None = None
         self._pre_remediation_mode: tuple[str, bool] | None = None
         self._pending_alert: dict[str, str] | None = None
+        # Calm Mode Phase 3: deterministic 4-step roadmap (always tracked, shown only when enabled).
+        self.roadmap = LessonRoadmapTracker()
+
+    @property
+    def roadmap_enabled(self) -> bool:
+        acc = getattr(self.session, "accessibility", None)
+        return bool(getattr(acc, "roadmap_enabled", False))
+
+    def roadmap_event(self, turn_id: int) -> dict:
+        from core.accessibility import roadmap_event
+
+        return roadmap_event(turn_id, self.roadmap_enabled, self.roadmap.snapshot())
+
+    def update_roadmap(self, turn_id: int, text: str, *, next_requested: bool = False) -> dict | None:
+        """Sync, before the LLM runs: advance / start the roadmap for this committed turn.
+
+        Returns a roadmap_update event when it changed and the roadmap is shown, else None.
+        """
+        detected = self.controller.keyterm_manager.detect_topic(text) if text and not is_next_command(text) else None
+        changed = self.roadmap.observe(text, detected, next_requested=next_requested)
+        if changed and self.roadmap_enabled:
+            return self.roadmap_event(turn_id)
+        return None
 
     @property
     def remediation_active(self) -> bool:
@@ -235,6 +259,8 @@ class StemBrainBridge:
         """Per-turn [Tutor mode: ...] tag (personality, Socratic, topic, notes)."""
         c = self.controller
         parts: list[str] = []
+        if self.roadmap_enabled and self.roadmap.active:
+            parts.append(self.roadmap.step_hint())
         if c.personality != "intuition":
             parts.append(PERSONALITY_PROMPTS[c.personality])
         if c.socratic:

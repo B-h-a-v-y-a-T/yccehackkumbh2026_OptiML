@@ -25,6 +25,10 @@ import { VoiceLockSetup } from './VoiceLockSetup';
 import { CalmModeToggle } from './CalmModeToggle';
 import { SettingsButton, SettingsDrawer } from './SettingsDrawer';
 import { useCalmMode } from '../../lib/calmMode';
+import { BreakOverlay } from './BreakOverlay';
+import { StepCaptionStrip } from './StepCaptionStrip';
+import { LessonRoadmapStrip } from './LessonRoadmapStrip';
+import { ROADMAP_STEPS } from '../../config/calmModeConfig';
 import { TerminatorModeBanner } from './TerminatorModeBanner';
 import type { StemNotice } from '../../hooks/useStemBrainEvents';
 import { cn } from '../../lib/cn';
@@ -219,7 +223,8 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
   const [simHeight, setSimHeight] = useState(0);
   const [notesOpen, setNotesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const sensoryCalm = useCalmMode().effective.sensory_calm_mode;
+  const calmFlags = useCalmMode().effective;
+  const sensoryCalm = calmFlags.sensory_calm_mode;
   const [activeTab, setActiveTab] = useState<'studio' | 'test' | 'mastery'>('studio');
   // Switching away from the Studio tab auto-stops the voice tutor (it waits for "Edi" on return).
   const setLiveSuspended = live?.setSuspended;
@@ -542,6 +547,19 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
             )}
           </AnimatePresence>
 
+          {/* ── Predictable Lesson Roadmap (above the whiteboard card) ── */}
+          {calmFlags.roadmap_enabled &&
+            (() => {
+              // Live: server roadmap_update. Demo (no backend): the topic's roadmap at its first step.
+              const rm = live?.roadmap;
+              if (live) {
+                if (!rm || !rm.enabled || !rm.topic) return null;
+                return <LessonRoadmapStrip topicLabel={rm.topicLabel} steps={rm.steps} currentIndex={rm.currentIndex} completed={rm.completed} />;
+              }
+              if (!state.topic) return null;
+              return <LessonRoadmapStrip topicLabel={state.topic} steps={ROADMAP_STEPS} currentIndex={0} completed={false} />;
+            })()}
+
           {/* ── Whiteboard (~¾ of the screen) ── */}
           <div className="min-h-0 flex-1">
             <CompanionCanvas
@@ -559,6 +577,25 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
               onDismissGuardrail={stem.dismissGuardrail}
             />
           </div>
+
+          {/* ── One Step at a Time: persistent live caption + Next Step ── */}
+          {calmFlags.one_step_captions &&
+            (() => {
+              // Live: server tutor_caption (kept until the next turn). Demo: the mock's tutor caption.
+              const cap = live ? live.stepCaptions.current : null;
+              const text = live ? cap?.text ?? '' : state.caption.tutor?.text ?? '';
+              const streaming = state.orb === 'SPEAKING' || (live ? !!cap && !cap.isFinal : !!state.caption.tutor?.streaming);
+              if (!text && !streaming) return null;
+              return (
+                <StepCaptionStrip
+                  text={text}
+                  streaming={streaming}
+                  interrupted={cap?.interrupted}
+                  onNextStep={live?.stepCaptions.nextStep}
+                  onNotConnected={() => notify('Not connected: say “next” to the tutor instead', 'warn')}
+                />
+              );
+            })()}
 
           {/* ── Terminator Mode live draft panel ── */}
           {live && <TerminatorModeBanner terminatorMode={live.terminatorMode} />}
@@ -613,6 +650,14 @@ function StudioView({ onBack, autoplayDemo, mode, onModeChange, fallbackNotice, 
       />
       <LectureNotesDrawer open={notesOpen} notes={stem.state.notes} onClose={() => setNotesOpen(false)} />
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {live && (
+        <BreakOverlay
+          open={live.breakMode.onBreak}
+          onResume={() => {
+            if (!live.breakMode.resume()) notify('Not connected: say “Hey Edi” to resume', 'warn');
+          }}
+        />
+      )}
       {live && <VoiceLockSetup open={voiceSetupOpen} voiceLock={live.voiceLock} micId={session.selectedMicId} onClose={() => setVoiceSetupOpen(false)} />}
 
       <AnimatePresence>

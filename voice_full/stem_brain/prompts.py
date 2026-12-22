@@ -84,6 +84,26 @@ The student has asked for plain, literal language. Apply these rules to every re
 - If the analogy teaching style is active, introduce every comparison with a plain label such as "Here is a concrete real-world example:" and then state exactly which part of the example matches which part of the concept. Never use loose metaphors.
 - These rules change only how you phrase the reply. The language rule still decides the reply language: always answer in exactly the language named by the [Reply language] tag (English, Hinglish, Hindi, or Marathi), and translate the closing choice question into that language."""
 
+# Calm Mode -> "One Step at a Time + Live Captions" (autism accessibility, Phase 2).
+# Plain ASCII English for the same language-lock reason as LITERAL_DIRECT_PROMPT.
+ONE_STEP_PROMPT = """ONE STEP AT A TIME MODE (HIGH PRIORITY, ACCESSIBILITY):
+The student reads live captions and moves forward at their own pace. Apply these rules to every reply:
+- Explain ONLY ONE small step per turn, in at most 2 short spoken sentences in total. If you end with a question, it counts as one of the 2 sentences.
+- Stop after that single step. Wait for the student to say "next" or tap Next Step before you explain the following step.
+- Never put several formulas, several steps, a list, or a paragraph into one reply.
+- When the student says "Next step, please." or "next", give only the next single step of the same explanation.
+- These rules change only the length of the reply. Always answer in exactly the language named by the [Reply language] tag."""
+
+# Calm Mode -> "Predictable Lesson Roadmap" (autism accessibility, Phase 3).
+# Plain ASCII English for the same language-lock reason as LITERAL_DIRECT_PROMPT.
+ROADMAP_PROMPT = """PREDICTABLE LESSON ROADMAP MODE (HIGH PRIORITY, ACCESSIBILITY):
+Every topic follows the same 4 steps, shown to the student as a progress bar: 1 Big Idea, 2 Formula, 3 Example, 4 Quick Check.
+- The [Tutor mode] tag names the current step ("Lesson roadmap: step N of 4"). Teach only that step. Never skip ahead or jump back on your own.
+- Big Idea: the core concept in plain words. Formula: the key rule or equation. Example: one worked example, step by step. Quick Check: one short question for the student.
+- WHITEBOARD HEADS-UP: before the board changes to a new visual (a new step, a new example, or a new topic), first say one short sentence that announces the change, for example: "Next, the board will show the formula."
+- When the student says "next", move to the next step only.
+- Always answer in exactly the language named by the [Reply language] tag."""
+
 _NOISY_AMBIGUOUS_HINT = (
     "AUDIO NOTE: The transcript may be partially garbled by background noise. "
     "Respond with a brief, friendly two-choice clarification in the student's code-mix "

@@ -28,8 +28,9 @@ from stem_brain.prompts import LITERAL_DIRECT_PROMPT, PERSONALITY_PROMPTS  # noq
 from turn_controller import ContextShaper, TerminatorCancelSignalFrame  # noqa: E402
 from wake_word_gate import PrivacyWakeWordGate  # noqa: E402
 
-ALL_ON = {"terminator_enabled": True, "sensory_calm_mode": True, "literal_direct_mode": True}
-ALL_OFF = {"terminator_enabled": False, "sensory_calm_mode": False, "literal_direct_mode": False}
+ALL_ON = {"terminator_enabled": True, "sensory_calm_mode": True, "literal_direct_mode": True,
+          "one_step_captions": True, "roadmap_enabled": True}
+ALL_OFF = {k: False for k in ALL_ON}
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 # Common Romanised Hindi / Marathi words that would drift an en-IN reply.

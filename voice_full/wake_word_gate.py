@@ -26,6 +26,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 import config
 from core import accessibility as a11y
+from core import break_mode
 from core import events
 from core.earcons import load_earcons
 from core.session import VoiceSession
@@ -71,6 +72,7 @@ class PrivacyWakeWordGate(FrameProcessor):
         self.tts_settings_cls = None  # e.g. SarvamTTSService.Settings -> live `pace` update
         self.llm_settings_cls = None  # e.g. SarvamLLMService.Settings -> live system prompt refresh
         self.base_system_prompt: str | None = None  # clean tutor prompt the literal block is added to
+        self.roadmap_event_fn = None  # e.g. StemBrainBridge.roadmap_event -> state sent when the flag flips
 
     # ------------------------------------------------------------------ lifecycle
     async def _start(self) -> None:
@@ -237,6 +239,46 @@ class PrivacyWakeWordGate(FrameProcessor):
         await self.session.play_audio(self._wake_pcm)
         # 2) state already flipped by the engine; 3) broadcast
         await self.session.emit_telemetry(wake_event="EDI_DETECTED", wake_keyword=keyword)
+        # A long break may have idled into standby: "Hey Edi" heard by the local
+        # KWS is then also the resume command.
+        if self.session.on_break and keyword != "FORCE_WAKE":
+            await self.exit_break(resumed_by="voice_wake")
+
+    # ------------------------------------------------------------------ break mode
+    async def enter_break(self, triggered_by: str) -> None:
+        """"Take a break Edi": stop the tutor now, keep every bit of lesson state."""
+        if self.session.on_break:
+            return
+        # Set first: the TTS fence (allow_tts_audio) drops any tutor audio from here on.
+        self.session.on_break = True
+        self.session.cancel_sidecar()
+        await self.broadcast_interruption()  # cancels in-flight LLM / TTS, flushes output
+        # Clear a half-spoken Walkie-Talkie draft (and its timers in TranscriptGuard).
+        await self._terminator_cancel()
+        logger.info(f"[BREAK_MODE] on_break=True triggered_by={triggered_by}")
+        await self.session.emit(break_mode.break_state_event(self.session.turn_id, True, triggered_by))
+        await self.session.emit_telemetry(wake_event="BREAK_ON")
+
+    async def exit_break(self, resumed_by: str) -> None:
+        if not self.session.on_break:
+            return
+        self.session.on_break = False
+        if self.session.session_state != events.ACTIVE_SESSION:
+            await self.force_wake()  # never left in standby after a resume
+        self.engine.touch()  # fresh idle window
+        logger.info(f"[BREAK_MODE] on_break=False resumed_by={resumed_by}")
+        await self.session.emit(break_mode.break_state_event(self.session.turn_id, False, resumed_by))
+        await self.session.emit_telemetry(wake_event="BREAK_OFF")
+
+    async def request_next_step(self) -> None:
+        """Next Step button: advance now, even in Walkie-Talkie mode (no "done", no VAD wait)."""
+        from turn_controller import NextStepSignalFrame
+
+        if self.session.on_break:
+            await self.exit_break(resumed_by="next_step")
+        if self.session.session_state != events.ACTIVE_SESSION:
+            await self.force_wake()
+        await self.push_frame(NextStepSignalFrame(), FrameDirection.DOWNSTREAM)
 
     async def force_wake(self) -> None:
         res = self.engine.wake(keyword="FORCE_WAKE")
@@ -292,6 +334,12 @@ class PrivacyWakeWordGate(FrameProcessor):
             await self._set_terminator_mode(enabled)
         elif action == a11y.ACTION:
             await self.apply_accessibility_config(data)
+        elif action == "trigger_break":
+            await self.enter_break(triggered_by="ui")
+        elif action == "resume_from_break":
+            await self.exit_break(resumed_by="ui")
+        elif action == a11y.NEXT_STEP_ACTION:
+            await self.request_next_step()
         elif action == "terminator_commit":
             await self._terminator_commit()
         elif action == "terminator_cancel":
@@ -345,6 +393,8 @@ class PrivacyWakeWordGate(FrameProcessor):
             )
         logger.info(cfg.log_line())
         await self.session.emit(a11y.accessibility_update_event(self.session.turn_id, cfg))
+        if cfg.roadmap_enabled != prev.roadmap_enabled and self.roadmap_event_fn is not None:
+            await self.session.emit(self.roadmap_event_fn(self.session.turn_id))
         return cfg
 
     async def _terminator_commit(self) -> None:

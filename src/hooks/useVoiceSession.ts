@@ -14,7 +14,9 @@
  *       force_wake, force_sleep, export_notes, set_mode, follow_up,
  *       apply_remediation, clear_remediation (Test Mode weak-topic remediation),
  *       attach_voiceprint, set_voice_lock, clear_voiceprint (Voice Lock),
- *       set_accessibility_config (Calm Mode flags: sent on connect and on every change).
+ *       set_accessibility_config (Calm Mode flags: sent on connect and on every change),
+ *       resume_from_break / trigger_break ("Take a break Edi"), next_step_request (Next Step).
+ *   • Calm Mode server events: session_break_state, tutor_caption, roadmap_update, accessibility_config_update.
  *
  * Barge-in fence (voice_full integration_readme §3C): on `flush_audio` the bot
  * <audio> is muted at once; it is unmuted when a telemetry snapshot arrives with
@@ -27,8 +29,18 @@ import { adaptTelemetry, initialTelemetryCursor, LIVE_STARTER_QUESTIONS } from '
 import type { TelemetryCursor, VoiceFullTelemetry } from '../lib/liveAdapter';
 import { useStemBrainEvents } from './useStemBrainEvents';
 import { useCalmMode } from '../lib/calmMode';
-import { CALM_MODE_CONFIG } from '../config/calmModeConfig';
-import type { LiveVoiceInfo, MicDevice, TerminatorModeInfo, VoiceLockInfo, VoiceSession } from './useMockVoiceSession';
+import { BREAK_MODE_CONFIG, CALM_MODE_CONFIG, NEXT_STEP_CONFIG, ROADMAP_STEPS } from '../config/calmModeConfig';
+import type {
+  BreakModeInfo,
+  LiveVoiceInfo,
+  MicDevice,
+  RoadmapState,
+  StepCaption,
+  StepCaptionsInfo,
+  TerminatorModeInfo,
+  VoiceLockInfo,
+  VoiceSession,
+} from './useMockVoiceSession';
 
 type TerminatorModeView = Omit<TerminatorModeInfo, 'setEnabled' | 'commit' | 'cancel'>;
 const initialTerminatorMode: TerminatorModeView = {
@@ -108,7 +120,7 @@ export function useVoiceSession(): VoiceSession {
   const [noiseFloorDb, setNoiseFloorDb] = useState(-52);
   const [micDevices, setMicDevices] = useState<MicDevice[]>([{ id: 'default', label: 'Default microphone' }]);
   const [selectedMicId, setSelectedMicId] = useState('default');
-  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'setSuspended' | 'voiceLock' | 'terminatorMode'>>({
+  const [info, setInfo] = useState<Omit<LiveVoiceInfo, 'wake' | 'sleep' | 'exportNotes' | 'setBackendMode' | 'applyRemediation' | 'clearRemediation' | 'setSuspended' | 'voiceLock' | 'terminatorMode' | 'breakMode' | 'stepCaptions' | 'roadmap'>>({
     sessionState: 'DISCONNECTED',
     backendMode: 'cloud',
     cloudBytesSent: 0,
@@ -117,6 +129,11 @@ export function useVoiceSession(): VoiceSession {
     botUrl: BOT_URL || window.location.origin,
   });
   const [terminatorMode, setTerminatorMode] = useState<TerminatorModeView>(initialTerminatorMode);
+
+  // ── "Take a break Edi" + one-step captions (server-driven) ─────────────────
+  const [onBreak, setOnBreak] = useState(false);
+  const [stepCaption, setStepCaption] = useState<StepCaption | null>(null);
+  const [roadmap, setRoadmap] = useState<RoadmapState | null>(null);
 
   // ── Calm Mode: resolved flags (master && preset), read on connect via a ref ──
   const { effective: calmFlags } = useCalmMode();
@@ -287,6 +304,38 @@ export function useVoiceSession(): VoiceSession {
         onTelemetry(ev as unknown as VoiceFullTelemetry);
         return;
       }
+      if (type === 'session_break_state') {
+        const brk = ev.on_break === true;
+        setOnBreak(brk);
+        dispatch({ kind: 'sys_log', text: `★ ${brk ? 'BREAK_ON' : 'BREAK_OFF'} (${String(ev.source ?? '?')})` });
+        return;
+      }
+      if (type === 'tutor_caption') {
+        const turnId = typeof ev.turn_id === 'number' ? ev.turn_id : 0;
+        const text = typeof ev.text === 'string' ? ev.text : '';
+        // The latest turn's caption replaces the previous one; an older turn never overwrites it.
+        setStepCaption((prev) =>
+          prev && turnId < prev.turnId
+            ? prev
+            : { turnId, text: text || prev?.text || '', isFinal: ev.is_final === true, interrupted: ev.interrupted === true },
+        );
+        return;
+      }
+      if (type === 'roadmap_update') {
+        const turnId = typeof ev.turn_id === 'number' ? ev.turn_id : 0;
+        const steps = Array.isArray(ev.steps) && ev.steps.length ? (ev.steps as RoadmapState['steps']) : [...ROADMAP_STEPS];
+        const next: RoadmapState = {
+          turnId,
+          enabled: ev.enabled === true,
+          topic: typeof ev.topic === 'string' ? ev.topic : null,
+          topicLabel: typeof ev.topic_label === 'string' ? ev.topic_label : null,
+          currentIndex: typeof ev.current_index === 'number' ? Math.max(0, Math.min(steps.length - 1, ev.current_index)) : 0,
+          completed: ev.completed === true,
+          steps,
+        };
+        setRoadmap((prev) => (prev && turnId < prev.turnId ? prev : next));
+        return;
+      }
       if (type === 'accessibility_config_update') {
         const on = Object.keys(calmFlagsRef.current).filter((k) => ev[k] === true);
         dispatch({
@@ -427,6 +476,10 @@ export function useVoiceSession(): VoiceSession {
     botAnalyserRef.current = null;
     flushedTurnRef.current = null;
     setInfo((i) => ({ ...i, sessionState: 'DISCONNECTED' }));
+    // A new server session never starts on a break or with an old caption.
+    setOnBreak(false);
+    setStepCaption(null);
+    setRoadmap(null);
   }, [forgetVoiceprint]);
 
   const refreshDevices = useCallback(async () => {
@@ -756,6 +809,24 @@ export function useVoiceSession(): VoiceSession {
     clientAction(CALM_MODE_CONFIG.rtviAction, { ...calmFlags });
   }, [calmFlags, clientAction]);
 
+  const breakModeApi = useMemo<BreakModeInfo>(
+    () => ({
+      onBreak,
+      resume: () => {
+        const sent = clientAction(BREAK_MODE_CONFIG.resumeAction, {});
+        if (sent) setOnBreak(false); // optimistic; the server confirms with session_break_state
+        return sent;
+      },
+      trigger: () => clientAction(BREAK_MODE_CONFIG.triggerAction, {}),
+    }),
+    [clientAction, onBreak],
+  );
+
+  const stepCaptionsApi = useMemo<StepCaptionsInfo>(
+    () => ({ current: stepCaption, nextStep: () => clientAction(NEXT_STEP_CONFIG.action, {}) }),
+    [clientAction, stepCaption],
+  );
+
   const terminatorModeApi = useMemo<TerminatorModeInfo>(
     () => ({
       ...terminatorMode,
@@ -783,6 +854,9 @@ export function useVoiceSession(): VoiceSession {
       ...info,
       voiceLock: voiceLockApi,
       terminatorMode: terminatorModeApi,
+      breakMode: breakModeApi,
+      stepCaptions: stepCaptionsApi,
+      roadmap,
       wake: () => void clientAction('force_wake'),
       sleep: () => void clientAction('force_sleep'),
       exportNotes: () => {
@@ -796,7 +870,7 @@ export function useVoiceSession(): VoiceSession {
       clearRemediation: () => void clientAction('clear_remediation'),
       setSuspended,
     }),
-    [clientAction, info, notify, rtviSend, setSuspended, terminatorModeApi, voiceLockApi],
+    [breakModeApi, clientAction, info, notify, roadmap, rtviSend, setSuspended, stepCaptionsApi, terminatorModeApi, voiceLockApi],
   );
 
   return {

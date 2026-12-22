@@ -71,6 +71,40 @@ export interface TerminatorModeInfo {
 }
 
 /** Extra state + actions only the live `voice_full` transport has. */
+/** "Take a break Edi": server-driven break state (voice_full `session_break_state`). */
+export interface BreakModeInfo {
+  onBreak: boolean;
+  /** Sends `resume_from_break`; false when not connected. */
+  resume: () => boolean;
+  /** Sends `trigger_break` (UI way to take a break); false when not connected. */
+  trigger: () => boolean;
+}
+
+/** Latest tutor caption (voice_full `tutor_caption`); kept until the next turn streams. */
+export interface StepCaption {
+  turnId: number;
+  text: string;
+  isFinal: boolean;
+  interrupted: boolean;
+}
+
+export interface StepCaptionsInfo {
+  current: StepCaption | null;
+  /** Sends `next_step_request`; false when not connected. */
+  nextStep: () => boolean;
+}
+
+/** Predictable Lesson Roadmap state (voice_full `roadmap_update`). */
+export interface RoadmapState {
+  turnId: number;
+  enabled: boolean;
+  topic: string | null;
+  topicLabel: string | null;
+  currentIndex: number;
+  completed: boolean;
+  steps: { id: string; index: number; label: string; hint: string }[];
+}
+
 export interface LiveVoiceInfo {
   /** Privacy gate state from voice_full telemetry. */
   sessionState: 'PRIVACY_STANDBY' | 'ACTIVE_SESSION' | 'DISCONNECTED';
@@ -105,6 +139,9 @@ export interface LiveVoiceInfo {
   setSuspended: (reason: string, on: boolean) => void;
   voiceLock: VoiceLockInfo;
   terminatorMode: TerminatorModeInfo;
+  breakMode: BreakModeInfo;
+  stepCaptions: StepCaptionsInfo;
+  roadmap: RoadmapState | null;
 }
 
 export interface VoiceSession {

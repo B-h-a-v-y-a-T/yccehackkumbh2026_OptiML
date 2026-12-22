@@ -30,6 +30,7 @@ from pipecat.frames.frames import (
     OutputTransportMessageUrgentFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
+    TTSTextFrame,
     TTSUpdateSettingsFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -43,6 +44,8 @@ from pipecat.turns.user_stop import BaseUserTurnStopStrategy
 from pipecat.utils.text.word_count import count_spoken_words
 
 import config
+from core import accessibility as a11y
+from core import break_mode
 from core import events
 from core.session import VoiceSession
 from core.lang_detect import detect_language_evidence, detect_reply_language, reply_directive
@@ -90,6 +93,10 @@ class TerminatorCommitSignalFrame(DataFrame):
 
 
 @dataclass
+class NextStepSignalFrame(DataFrame):
+    """Gate -> guard: the Next Step button (Calm Mode one-step captions)."""
+
+
 class TerminatorCancelSignalFrame(DataFrame):
     """Downstream control signal intercepted directly by TranscriptGuard to discard draft."""
 
@@ -121,6 +128,8 @@ class TranscriptGuard(FrameProcessor):
         max_turn_s: float | None = None,
         warn_before_s: float | None = None,
         commit_final_wait_s: float | None = None,
+        enter_break: Callable[[str], Awaitable[None]] | None = None,
+        exit_break: Callable[[str], Awaitable[None]] | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -130,6 +139,9 @@ class TranscriptGuard(FrameProcessor):
         self._update_keyterms = update_keyterms
         self._tts_voice_for_lang = tts_voice_for_lang
         self._request_speech_end = request_speech_end
+        # "Take a break Edi" (PrivacyWakeWordGate.enter_break / exit_break).
+        self._enter_break = enter_break
+        self._exit_break = exit_break
         self._confirm_s = confirm_s
         self._max_turn_s = max_turn_s
         self._warn_before_s = warn_before_s
@@ -277,6 +289,10 @@ class TranscriptGuard(FrameProcessor):
             await self._handle_terminator_cancel()
             return
 
+        if isinstance(frame, NextStepSignalFrame):
+            await self.request_next_step()
+            return
+
         if isinstance(frame, (EndFrame, CancelFrame)):
             await self.cancel_terminator_timers()
             await self.push_frame(frame, direction)
@@ -307,6 +323,8 @@ class TranscriptGuard(FrameProcessor):
             return
 
         if isinstance(frame, InterimTranscriptionFrame):
+            if self.session.on_break:
+                return  # on a break: room speech never reaches the draft or user_agg
             if is_meaningful_transcript(frame.text):
                 if self.session.terminator_mode:
                     # Input is stopped after "Done" while Edi prepares the answer.
@@ -321,10 +339,68 @@ class TranscriptGuard(FrameProcessor):
             return
 
         if isinstance(frame, TranscriptionFrame):
+            # Break / resume first: before Walkie-Talkie, Voice Lock and sleep handling,
+            # so "Take a break Edi" never needs a "done" and wins over "pause edi" sleep.
+            if await self._handle_break_controls(frame.text or ""):
+                return
             await self._handle_final(frame, direction)
             return
 
         await self.push_frame(frame, direction)
+
+    async def _handle_break_controls(self, raw: str) -> bool:
+        """True when the final was consumed by break mode (it never goes further)."""
+        if self.session.on_break:
+            phrase = break_mode.match_resume_phrase(raw)
+            if phrase is not None and self._exit_break is not None:
+                logger.info(f"break resume phrase: {raw!r} -> {phrase!r}")
+                await self._exit_break("voice")
+            else:
+                self._drop(raw, "on break")
+            return True
+        if self._enter_break is None:
+            return False
+        phrase = break_mode.match_break_phrase(raw)
+        if phrase is None:
+            return False
+        logger.info(f"break phrase: {raw!r} -> {phrase!r}")
+        await self.cancel_terminator_timers()
+        self._draft_turn_opened = False
+        await self._enter_break(phrase)
+        return True
+
+    async def _update_roadmap(self, text: str, *, next_requested: bool = False) -> None:
+        """Calm Mode roadmap: advance / start it for this committed turn (before the LLM)."""
+        update = getattr(self.brain, "update_roadmap", None)
+        if update is None:
+            return
+        try:
+            ev = update(self.session.turn_id, text, next_requested=next_requested)
+        except Exception as e:  # the roadmap must never block a turn
+            logger.warning(f"roadmap update failed: {e}")
+            return
+        if ev is not None:
+            logger.info(f"[ROADMAP] topic={ev['topic']} step={ev['current_step_id']} completed={ev['completed']}")
+            await self.session.emit(ev)
+
+    async def request_next_step(self) -> None:
+        """Next Step button: one synthetic user turn, straight into the LLM.
+
+        Same path as a typed follow-up (LLMMessagesAppendFrame -> user_agg -> LLM
+        plus the sidecar), so it never waits for "done" or VAD. An open
+        Walkie-Talkie draft is discarded first; a speaking tutor is cut off.
+        """
+        if self.session.terminator_draft.is_open or (self.session.partial_transcript or "").strip():
+            await self._handle_terminator_cancel()
+        lang = self.session.detected_language or "en-IN"
+        logger.info(f"next step requested (reply_lang={lang}, busy={self.session.busy})")
+        if self.session.busy:
+            await self.session.on_user_started_speaking()
+            await self.broadcast_interruption()
+            await asyncio.sleep(0.15)  # let the InterruptionFrame clear the pipeline first
+            await self.inject_text_turn(a11y.NEXT_STEP_TEXT, turn_started=True, reply_lang=lang, next_requested=True)
+        else:
+            await self.inject_text_turn(a11y.NEXT_STEP_TEXT, reply_lang=lang, next_requested=True)
 
     async def _handle_final(self, frame: TranscriptionFrame, direction: FrameDirection) -> None:
         raw = frame.text or ""
@@ -378,6 +454,7 @@ class TranscriptGuard(FrameProcessor):
         if mode_ev is not None:
             logger.info(f"teaching mode -> {mode_ev['personality']} socratic={mode_ev['socratic']}")
             await self.session.emit(mode_ev)
+        await self._update_roadmap(text)
         await self._route_tts_language(reply_lang, text)
 
         await self.push_frame(frame, direction)
@@ -532,6 +609,7 @@ class TranscriptGuard(FrameProcessor):
             if mode_ev is not None:
                 logger.info(f"teaching mode -> {mode_ev['personality']} socratic={mode_ev['socratic']}")
                 await self.session.emit(mode_ev)
+            await self._update_roadmap(full_text)
             await self._route_tts_language(reply_lang, full_text)
             await self.session.emit_telemetry(
                 wake_event="TERMINATOR_COMMITTED",
@@ -550,7 +628,9 @@ class TranscriptGuard(FrameProcessor):
         finally:
             self.session.terminator_commit_in_flight = False
 
-    async def inject_text_turn(self, text: str, *, turn_started: bool = False) -> None:
+    async def inject_text_turn(
+        self, text: str, *, turn_started: bool = False, reply_lang: str | None = None, next_requested: bool = False
+    ) -> None:
         """A question that arrived as text (STEMina follow-up chip / starter button).
 
         Runs it exactly like a spoken final transcript: new turn_id (barge-in
@@ -564,12 +644,17 @@ class TranscriptGuard(FrameProcessor):
         if not turn_started:
             await self.session.on_user_started_speaking()
         await self.session.on_user_stopped_speaking()
-        reply_lang = detect_reply_language(text, None, prior=self.session.detected_language)
+        if reply_lang:
+            # Pinned (Next Step): keep the conversation's language for this reply.
+            self.session.pinned_reply_language = reply_lang
+        else:
+            reply_lang = detect_reply_language(text, None, prior=self.session.detected_language)
         logger.info(f"text turn: {text!r} -> reply_lang={reply_lang}")
         await self.session.on_final_transcript(text, reply_lang)
         mode_ev = self.brain.apply_mode_command(self.session.turn_id, text)
         if mode_ev is not None:
             await self.session.emit(mode_ev)
+        await self._update_roadmap(text, next_requested=next_requested)
         await self._route_tts_language(reply_lang, text)
         await self.push_frame(
             LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True),
@@ -783,7 +868,14 @@ class ContextShaper(FrameProcessor):
 
     def turn_language(self, merged_user_text: str) -> str:
         """Reply language for the WHOLE user turn (several STT finals get merged):
-        newest final if it has evidence, else the merged turn, else last reply's."""
+        newest final if it has evidence, else the merged turn, else last reply's.
+        A one-shot pin (Next Step) wins over evidence."""
+        pinned = getattr(self.session, "pinned_reply_language", None)
+        if pinned:
+            self.session.pinned_reply_language = None
+            self._last_lang = pinned
+            self.session.detected_language = pinned
+            return pinned
         lang = (
             detect_language_evidence(self.session.final_transcript or "")
             or detect_language_evidence(merged_user_text)
@@ -847,6 +939,60 @@ class ContextShaper(FrameProcessor):
                 break
         context.set_messages(out)
         return committed_text
+
+
+class CaptionTap(FrameProcessor):
+    """Live tutor captions (Calm Mode one-step captions). Placed after transport.output.
+
+    The output transport forwards each TTSTextFrame once its audio has been played,
+    so this sees exactly what the tutor has said, in sync. Every frame is forwarded
+    FIRST, so the tap adds no latency and never holds a SystemFrame.
+
+    Emits `tutor_caption` {turn_id, text (all spoken so far this turn), is_final}:
+    final on BotStoppedSpeakingFrame, and final + interrupted on InterruptionFrame.
+    """
+
+    def __init__(self, session: VoiceSession, **kwargs):
+        super().__init__(**kwargs)
+        self.session = session
+        self._turn: int | None = None
+        self._text = ""
+        self._final_sent = True
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        try:
+            if isinstance(frame, InterruptionFrame):
+                await self._finalize(interrupted=True)
+                self._turn, self._text = None, ""
+            elif isinstance(frame, TTSTextFrame) and direction == FrameDirection.DOWNSTREAM:
+                await self._on_text(frame.text)
+            elif isinstance(frame, BotStoppedSpeakingFrame) and direction == FrameDirection.DOWNSTREAM:
+                await self._finalize()
+        except Exception as e:  # captions must never affect the voice
+            logger.warning(f"caption tap: {e}")
+
+    async def _on_text(self, text: str | None) -> None:
+        chunk = (text or "").strip()
+        if not chunk:
+            return
+        turn = self.session.turn_id
+        if self._turn is not None and turn != self._turn:
+            await self._finalize()
+            self._text = ""
+        self._turn = turn
+        self._text = f"{self._text} {chunk}".strip()
+        self._final_sent = False
+        await self.session.emit(a11y.tutor_caption_event(turn, self._text, is_final=False))
+
+    async def _finalize(self, *, interrupted: bool = False) -> None:
+        if self._turn is None or self._final_sent:
+            return
+        self._final_sent = True
+        await self.session.emit(
+            a11y.tutor_caption_event(self._turn, self._text, is_final=True, interrupted=interrupted)
+        )
 
 
 class GuardedUserTurnStartStrategy(BaseUserTurnStartStrategy):
